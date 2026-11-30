@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-13",
+  "updated": "2026-11-30",
   "defaults": {
     "context": 131072,
     "max_output": 16384
@@ -68,14 +68,14 @@
       "context": 128000
     },
     "mistral-small-4-llmlb": {
-      "context": 256000,
+      "context": 262144,
       "reasoning": {
         "efforts": [
           "none",
           "high"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key) | context 262144 probed live 2026-11-30 (probe-all-contexts)"
     },
     "qwen-3.5-397b-llmlb": {
       "context": 1048576,
@@ -237,14 +237,14 @@
       "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
     },
     "ufr/text": {
-      "context": 256000,
+      "context": 262144,
       "reasoning": {
         "efforts": [
           "none",
           "high"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key) | context 262144 probed live 2026-11-30 (probe-all-contexts)"
     },
     "ufr/vision-complex": {
       "context": 262144,
