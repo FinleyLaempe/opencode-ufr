@@ -18,6 +18,17 @@ export const BUDGET_BODY = JSON.stringify(
 export const EXCEEDED_BUDGET_BODY =
   '{"detail":"ExceededBudget: End User=a70e838a-71a2-482e-a7c4-3e1fee7ad814 over budget. Spend=24.0425389, Budget=20.0"}'
 
+/** UFR's real budget error (2026-11-13): 422 application/json, the marker moved to error.type, no numbers. */
+export const BUDGET_422_BODY = JSON.stringify({
+  error: {
+    message:
+      "You have exceeded your daily budget, or are sending too many requests per minute! For extended access to our frontier models please contact ki@rz.uni-freiburg.de. ",
+    type: "budget_exceeded",
+    param: null,
+    code: "422",
+  },
+})
+
 /** What UFR serves on every path when the caller is not on the VPN — with HTTP 200. */
 export const VPN_PAGE =
   '<!DOCTYPE html><html lang="de"><head><title>Zugriff eingeschränkt | VPN erforderlich | Open WebUI</title></head><body>VPN</body></html>'
@@ -31,6 +42,9 @@ const text429 = () => new Response(BUDGET_BODY, { status: 429, headers: { "conte
 /** The real 2026-10-07 daily-budget error: 400 application/json, `detail` carries the marker and numbers. */
 const budget400 = () => new Response(EXCEEDED_BUDGET_BODY, { status: 400, headers: { "content-type": "application/json" } })
 
+/** The real 2026-11-13 daily-budget error: 422 application/json, `error.type` carries the marker, no numbers. */
+const budget422 = () => new Response(BUDGET_422_BODY, { status: 422, headers: { "content-type": "application/json" } })
+
 /** A local stand-in for openwebui.uni-freiburg.de/api with UFR's measured behaviour. */
 export class FakeUfr {
   calls: FakeCall[] = []
@@ -40,6 +54,8 @@ export class FakeUfr {
   rateLimitedKeys = new Set<string>()
   /** Keys over their daily budget: served the real 400 ExceededBudget body before any bucket check. */
   budgetDeadKeys = new Set<string>()
+  /** Keys over their daily budget as UFR answers since 2026-11-13: a 422 whose error.type carries the marker. */
+  budget422Keys = new Set<string>()
   contextLimitChars = new Map<string, number>()
   reasoningOnly = new Set<string>()
   /** When > 0, usage reports this many prompt tokens as cached (prompt_tokens_details.cached_tokens), as UFR does since 2026-11-09. */
@@ -112,6 +128,7 @@ export class FakeUfr {
     }
     const walledNow = this.walled.has(call.model) || (this.wallAfterFirst.has(call.model) && priorCallsToModel >= 1)
     if (this.budgetDeadKeys.has(key)) return budget400() // before the bucket check: a dead key stays dead
+    if (this.budget422Keys.has(key)) return budget422() // ditto, the 2026-11-13 shape
     if (this.rateLimitedKeys.has(key) || walledNow) return text429()
     const now = Date.now()
     const recent = (this.admissions.get(key) ?? []).filter((t) => t > now - this.o.windowMs)

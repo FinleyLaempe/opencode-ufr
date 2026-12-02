@@ -240,6 +240,17 @@ describe("Router, non-streaming", () => {
     expect(e.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 20.0 })
   })
 
+  test("a 422 budget_exceeded key is skipped too (2026-11-13 shape): the healthy key answers", async () => {
+    const e = setup({ keys: ["key-a", "key-b"], ufr: { keys: ["key-a", "key-b"] } })
+    e.ufr.budget422Keys.add("key-a")
+    const res = await e.chat({ model: GLM })
+    expect(res.status).toBe(200)
+    expect(e.ufr.calls.map((c) => c.key)).toEqual(["key-a", "key-b"])
+    expect(e.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget" })
+    // The 422 body carries no Spend/Budget numbers, so none are shown.
+    expect(e.keys.snapshot()[0]!.budgetSpend).toBeUndefined()
+  })
+
   test("an all-keys-over-budget pool reports the parsed spend per key", async () => {
     const e = setup({ keys: ["key-a", "key-b"], ufr: { keys: ["key-a", "key-b"] }, config: { limits: { keyMaxWaitS: 0 } } })
     e.ufr.budgetDeadKeys.add("key-a")

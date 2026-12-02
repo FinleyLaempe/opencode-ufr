@@ -49,6 +49,16 @@ describe("callUpstream", () => {
     }
   })
 
+  test("UFR's 2026-11-13 budget answer (422, marker in error.type) is budget_exhausted, no numbers", async () => {
+    ufr.budget422Keys.add("key-a")
+    const r = await call()
+    expect(r).toMatchObject({ kind: "budget_exhausted", status: 422 })
+    if (r.kind === "budget_exhausted") {
+      expect(r.spend).toBeUndefined()
+      expect(r.limit).toBeUndefined()
+    }
+  })
+
   test("a 400 without the budget marker stays a generic error", async () => {
     ufr.errorModels.set("glm-5.2-llmlb", 400)
     expect(await call()).toMatchObject({ kind: "error", status: 400 })

@@ -122,8 +122,9 @@ export class KeyPool {
   }
 
   /**
-   * UFR's daily-budget error (the `budget_exceeded` marker 429, or the 400
-   * `ExceededBudget` body since 2026-10-07) means this key's $ cap is spent for
+   * UFR's daily-budget error (the `budget_exceeded` marker 429, the 400
+   * `ExceededBudget` body since 2026-10-07, or the 422 JSON `budget_exceeded`
+   * type since 2026-11-13) means this key's $ cap is spent for
    * the day: block it until the next 02:00 local — UFR's limits reset then
    * (confirmed 2026-11-13; previously assumed midnight). A bucket 429 carries
    * the identical body (2026-10-07), so a merely rate-limited key can end up

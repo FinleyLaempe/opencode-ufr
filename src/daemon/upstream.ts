@@ -80,11 +80,14 @@ export async function callUpstream(o: {
   }
   if (res.ok) return { kind: "ok", response: res }
   const body = await res.text()
-  // The daily-budget error carries the `ExceededBudget` marker in its detail
-  // (400 application/json since 2026-10-07, previously a 429 marker). It must
-  // win over the generic error fallthrough on any status, and over context
-  // overflow — a budget body never names a context limit.
-  if (body.includes("ExceededBudget")) {
+  // The daily-budget error has changed shape three times: a 429 text/plain carrying the
+  // `budget_exceeded` marker (2026-09-28), a 400 `ExceededBudget` detail with the
+  // Spend/Budget numbers (2026-10-07), and since 2026-11-13 a 422 whose JSON error.type
+  // carries `budget_exceeded` (no numbers anymore). The marker in the body is the stable
+  // tell and wins over every status-based rule — except that a 429 keeps its rate_limited
+  // handling (the breaker reads UFR's walls there, and the router budget-blocks a
+  // marker-carrying 429 itself).
+  if (body.includes("ExceededBudget") || (res.status !== 429 && body.includes("budget_exceeded"))) {
     const m = BUDGET_RE.exec(body)
     return { kind: "budget_exhausted", status: res.status, body, spend: m?.[1] ? Number(m[1]) : undefined, limit: m?.[2] ? Number(m[2]) : undefined }
   }

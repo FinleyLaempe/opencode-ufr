@@ -392,7 +392,7 @@ export class Router {
             return fail(429, "key_pool_exhausted",
               withSpend.length > 0
                 ? `UFR key(s) over budget: ${withSpend.map((s) => `${s.alias} $${s.budgetSpend!.toFixed(2)}`).join(", ")} (limit $${(withSpend[0]!.budgetLimit ?? 0).toFixed(2)}) — reset time unknown, probing`
-                : "a UFR key has exhausted its daily budget (resets at local midnight)",
+                : "a UFR key has exhausted its daily budget (resets at 02:00 local)",
               k.retryAfterMs)
           }
           return fail(429, "key_pool_exhausted",
