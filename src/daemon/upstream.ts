@@ -12,7 +12,7 @@ export type UpstreamResult =
 
 const CONTEXT_RE = /maximum context length|max input tokens|context length|context window|too many tokens|prompt is too long/i
 
-/** UFR's budget body names the numbers: `... Spend=24.0425389, Budget=20.0`. */
+/** UFR's budget body names the numbers: `... Spend=24.0425389, Budget=5.0`. */
 const BUDGET_RE = /Spend=([0-9.]+),\s*Budget=([0-9.]+)/
 
 /** One call to UFR. Throws only if the caller's own signal aborted. */

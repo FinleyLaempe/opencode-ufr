@@ -14,9 +14,9 @@ export const BUDGET_BODY = JSON.stringify(
   4,
 )
 
-/** UFR's real budget error (2026-10-07): 400 application/json with the parsed numbers in the detail. */
+/** UFR's real budget error (2026-10-07): 400 application/json with the parsed numbers in the detail. Budget=5.0 since 2026-12-02 (was 20.0). */
 export const EXCEEDED_BUDGET_BODY =
-  '{"detail":"ExceededBudget: End User=a70e838a-71a2-482e-a7c4-3e1fee7ad814 over budget. Spend=24.0425389, Budget=20.0"}'
+  '{"detail":"ExceededBudget: End User=a70e838a-71a2-482e-a7c4-3e1fee7ad814 over budget. Spend=24.0425389, Budget=5.0"}'
 
 /** UFR's real budget error (2026-11-13): 422 application/json, the marker moved to error.type, no numbers. */
 export const BUDGET_422_BODY = JSON.stringify({

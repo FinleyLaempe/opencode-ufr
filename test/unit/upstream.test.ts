@@ -45,7 +45,7 @@ describe("callUpstream", () => {
     if (r.kind === "budget_exhausted") {
       expect(r.status).toBe(400)
       expect(r.spend).toBe(24.0425389)
-      expect(r.limit).toBe(20.0)
+      expect(r.limit).toBe(5.0)
     }
   })
 

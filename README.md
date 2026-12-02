@@ -137,7 +137,7 @@ old fixed pause between probe calls is gone, the key pool paces instead.
   retries and fallbacks.
 - Retries once with reasoning turned off if a `glm` model spends its whole
   token budget thinking and returns no text.
-- Keeps local stats in the same "% of $20/day" unit UFR's own portal uses, so
+- Keeps local stats in the same "% of $5/day" unit UFR's own portal uses, so
   the recorded spend lines up with what you see there.
 - Survives being killed: if the gateway's lock file is left behind by an
   unclean shutdown, the next start detects it's stale and takes it over
@@ -177,7 +177,7 @@ except `port`, which is written on first start):
     "poolMaxWaitS": 20,
     "maxUpstreamAttempts": 4
   },
-  "dailyBudgetUsd": 20,
+  "dailyBudgetUsd": 5,
   "breaker": {
     "tripThreshold": 3,
     "ladderS": [30, 120, 300, 900, 1800, 3600],

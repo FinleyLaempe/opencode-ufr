@@ -108,8 +108,8 @@ describe("KeyPool", () => {
     const c = new FakeClock()
     c.t = new Date(2026, 9, 7, 14, 30).getTime()
     const p = mk(c, 1)
-    p.onBudgetExhausted("k1", 24.0425389, 20.0)
-    expect(p.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 20.0 })
+    p.onBudgetExhausted("k1", 24.0425389, 5.0)
+    expect(p.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 5.0 })
     // Stale display values must not outlive the block (same rule as blockedBy).
     const reset = new Date(2026, 9, 8, 2).getTime()
     c.advance(reset - c.t)

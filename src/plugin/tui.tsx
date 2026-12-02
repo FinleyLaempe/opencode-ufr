@@ -66,11 +66,11 @@ function fmtMoney(v: number): string {
 }
 
 /**
- * One compact line per pool key: `k1 $0.42/$20.00`, with the reason appended when
- * the key is unusable — `budget` (daily cap hit, resets at local midnight),
+ * One compact line per pool key: `k1 $0.42/$5.00`, with the reason appended when
+ * the key is unusable — `budget` (daily cap hit, resets at 02:00 local),
  * `rate` (bucket 429 cool-down) or `invalid` (transient 401). A key blocked by
  * the real ExceededBudget error shows UFR's parsed numbers instead of today's
- * estimate: `k1 $24.04/$20.00 budget` — spend data is the more actionable info,
+ * estimate: `k1 $5.31/$5.00 budget` — spend data is the more actionable info,
  * so it wins over the `invalid` suffix (which is then just appended). A key with
  * no entry in spendToday renders as $0.00; healthy keys render too, the user
  * asked to see every key.

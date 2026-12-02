@@ -57,7 +57,7 @@ use it for every manual experiment so a real install is never touched.
 | reasoning text: glm, deepseek, qwen, nemotron, kolibri return `reasoning_content` (also streamed) by themselves. **OpenAI models (via LiteLLM → Responses API) only report `reasoning_tokens`** — the text needs `reasoning_effort` set to a value other than none **plus** `reasoning_summary: "auto"` (without an effort: no text; with `none`: no text); luna streams it as `reasoning_content` before the answer, sol may return none for easy tasks; Mistral rejects the parameter with 422. The gateway adds it for models flagged `reasoning.summary` | 2026-11-11 |
 | accuracy: the reasoning is used, not thrown away — "divisible by exactly one of 3 and 7 below 500" (=191), 8 runs each: luna 1/8 → 8/8, terra 3/8 → 8/8, deepseek 0/8 → 8/8 for effort none → high | 2026-11-11 |
 | `403 litellm.PermissionDeniedError: Model is blocked` is per model (gemma-4-12b) and says nothing about the key; qwen3.5-9b answers 429 "No deployments available" | 2026-11-11 |
-| portal shows spend only as % of $20/day per key, two decimals | 2026-09-28 |
+| portal shows spend only as % of the daily budget per key, two decimals — **$5/day since 2026-12-02**, $20/day before | 2026-12-02 |
 | UFR's server clock runs ~70 s fast | 2026-09-28 |
 | context probe: one oversized request is refused **before pricing** (740 ms, x-process-time 0) and names the exact limit — rejected probes are free and don't consume the key bucket | 2026-10-05 |
 

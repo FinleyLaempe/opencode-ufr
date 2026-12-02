@@ -20,7 +20,7 @@ describe("config", () => {
     expect(DEFAULTS.breaker).toEqual({ tripThreshold: 3, ladderS: [30, 120, 300, 900, 1800, 3600], probeTimeoutS: 120 })
     expect(DEFAULTS.port).toBeNull()
     expect(DEFAULTS.allowPaid).toBe(false)
-    expect(DEFAULTS.dailyBudgetUsd).toBe(20)
+    expect(DEFAULTS.dailyBudgetUsd).toBe(5)
     expect(DEFAULTS.idleShutdownMin).toBe(5)
     expect(DEFAULTS.upstream).toEqual({ baseUrl: "https://openwebui.uni-freiburg.de/api", requestTimeoutS: 600 })
     expect(DEFAULTS.transport).toEqual({ type: "auto" })

@@ -43,7 +43,7 @@ export const DEFAULTS: Config = {
   },
   breaker: { tripThreshold: 3, ladderS: [30, 120, 300, 900, 1800, 3600], probeTimeoutS: 120 },
   allowPaid: false,
-  dailyBudgetUsd: 20,
+  dailyBudgetUsd: 5,
   idleShutdownMin: 5,
 }
 

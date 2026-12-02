@@ -237,7 +237,7 @@ describe("Router, non-streaming", () => {
     expect(res.status).toBe(200)
     // key-a got the one budget call, key-b answered — no second call to key-a.
     expect(e.ufr.calls.map((c) => c.key)).toEqual(["key-a", "key-b"])
-    expect(e.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 20.0 })
+    expect(e.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 5.0 })
   })
 
   test("a 422 budget_exceeded key is skipped too (2026-11-13 shape): the healthy key answers", async () => {
@@ -261,7 +261,7 @@ describe("Router, non-streaming", () => {
     expect(err.type).toBe("key_pool_exhausted")
     expect(err.message).toContain("k1 $24.04")
     expect(err.message).toContain("k2 $24.04")
-    expect(err.message).toContain("limit $20.00")
+    expect(err.message).toContain("limit $5.00")
     expect(err.message).not.toContain("requests per")
   })
 

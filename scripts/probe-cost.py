@@ -31,7 +31,9 @@ import uuid
 
 URL = "https://openwebui.uni-freiburg.de/api/chat/completions"
 PRICE = 0.40e-6  # $/token, input and output, as advertised for glm-5.2 / glm-5.3-flash
-BUDGET = 20.0  # $/day per key, the website shows usage as % of this
+BUDGET = (
+    5.0  # $/day per key, the website shows usage as % of this ($20 until 2026-12-01)
+)
 WORDS = (
     "river stone garden window paper light market winter silver forest engine "
     "bridge letter orange yellow planet signal harbor candle mirror rocket "

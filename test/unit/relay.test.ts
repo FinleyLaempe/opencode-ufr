@@ -79,7 +79,7 @@ describe("handleRelay", () => {
     // The relay is a raw pipe: UFR's own 400 goes back untouched.
     expect(res.status).toBe(400)
     expect(await res.text()).toContain("ExceededBudget")
-    expect(env.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 20.0 })
+    expect(env.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget", budgetSpend: 24.0425389, budgetLimit: 5.0 })
   })
 
   test("streaming is rejected", async () => {
