@@ -20,7 +20,7 @@ Options: `--workers N` (0 = auto-tune, default), `--dpi 300`, `--no-dedup`, `--d
 ## What the pipeline does
 
 - Renders each page at 300 DPI and drops PowerPoint-style incremental-reveal duplicates.
-- Classifies each page (TEXT / TABLE_MATH / DIAGRAM / MIXED) and routes it to the best model: glm-5.3-flash for text and tables (structure + LaTeX), and for diagrams an ensemble of three vision models (glm-5.3-flash, deepseek-v4.1-flash, qwen-3.5-397b) that each read the full page and every quadrant crop, followed by an adjudication pass that resolves disagreements against the image. Flowcharts and node graphs additionally get a node/edge list and a Mermaid rendering.
+- Classifies each page (TEXT / TABLE_MATH / DIAGRAM / MIXED) and routes it to the best model: glm-5.3-flash for text and tables (structure + LaTeX), and for diagrams an ensemble of three vision models (glm-5.3-flash, deepseek-v4.1-flash, qwen-3.8-27b) that each read the full page and every quadrant crop, followed by an adjudication pass that resolves disagreements against the image. Flowcharts and node graphs additionally get a node/edge list and a Mermaid rendering.
 - Runs a refinement loop that compares the markdown against the page image (3 rounds for tables/diagrams, 1 for text).
 - Merges tables that span page breaks at the end.
 

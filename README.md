@@ -103,7 +103,7 @@ What that means in practice:
 The plugin registers a **ufr-pdf2md** skill with opencode: an agentic
 PDF-to-Markdown pipeline on the UFR vision models — page classification,
 OCR with tables and LaTeX, and for circuit diagrams and flowcharts a
-three-model ensemble (glm-5.3-flash, deepseek-v4.1-flash, qwen-3.5-397b)
+three-model ensemble (glm-5.3-flash, deepseek-v4.1-flash, qwen-3.8-27b)
 with quadrant zoom and an adjudication pass that resolves disagreements
 against the page image. Flowcharts and node graphs additionally come out as
 node lists, edge lists and Mermaid graphs; a refinement loop and cross-page

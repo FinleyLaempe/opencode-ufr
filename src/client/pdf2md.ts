@@ -15,7 +15,7 @@
  *      - TEXT       → glm-5.3-flash (structure + LaTeX, 3-4x faster than the old OCR model)
  *      - TABLE_MATH → glm-5.3-flash + refinement
  *      - DIAGRAM    → 3-model ensemble (glm-5.3-flash, deepseek-v4.1-flash,
- *                     qwen-3.5-397b) full-page + quadrant zoom, adjudicated
+ *                     qwen-3.8-27b) full-page + quadrant zoom, adjudicated
  *      - MIXED      → OCR + diagram ensemble, merged
  *   5. Refinement loop (gemma-4-31b compares markdown against the page image)
  *   6. Cross-page table merge
@@ -317,7 +317,7 @@ const QUADRANT_PROMPT = (label: string): string =>
  *  right on the full page where deepseek/qwen misread, all three agreed on the
  *  quadrant crops that fixed the full-page misreads). The adjudicator sees the
  *  page plus every reading and resolves conflicts against the image. */
-const DIAGRAM_ENSEMBLE = (process.env.PDF2MD_DIAGRAM_ENSEMBLE ?? "glm-5.3-flash-llmlb,deepseek-v4.1-flash-llmlb,qwen-3.5-397b-llmlb")
+const DIAGRAM_ENSEMBLE = (process.env.PDF2MD_DIAGRAM_ENSEMBLE ?? "glm-5.3-flash-llmlb,deepseek-v4.1-flash-llmlb,qwen-3.8-27b-llmlb")
   .split(",").map((s) => s.trim()).filter(Boolean)
 const ADJUDICATOR_MODEL = process.env.PDF2MD_ADJUDICATOR_MODEL ?? "glm-5.3-flash-llmlb"
 
