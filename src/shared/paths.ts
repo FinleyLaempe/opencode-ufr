@@ -13,6 +13,10 @@ export type Paths = {
   logFile: string
   statsDb: string
   ufrModelsCache: string
+  /** Which tool (opencode or omo) last set the UFR keys — see keys-owner.ts. */
+  keysOwnerFile: string
+  /** The omo extension's last good /v1/models list, so omo starts without waiting for the gateway. */
+  piModelsCache: string
 }
 
 const APP = "opencode-ufr"
@@ -54,5 +58,7 @@ export function resolvePaths(
     logFile: join(stateDir, "daemon.log"),
     statsDb: join(dataDir, "stats.db"),
     ufrModelsCache: join(cacheDir, "ufr-models.json"),
+    keysOwnerFile: join(stateDir, "keys-owner.json"),
+    piModelsCache: join(cacheDir, "pi-models.json"),
   }
 }

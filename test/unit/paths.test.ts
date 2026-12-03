@@ -32,5 +32,7 @@ describe("resolvePaths", () => {
     expect(p.configFile).toBe(join("/tmp/h", "config", "config.json"))
     expect(p.lockFile).toBe(join("/tmp/h", "state", "daemon.lock"))
     expect(p.ufrModelsCache).toBe(join("/tmp/h", "cache", "ufr-models.json"))
+    expect(p.keysOwnerFile).toBe(join("/tmp/h", "state", "keys-owner.json"))
+    expect(p.piModelsCache).toBe(join("/tmp/h", "cache", "pi-models.json"))
   })
 })
