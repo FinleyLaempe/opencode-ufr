@@ -10,7 +10,7 @@ export type UpstreamResult =
   | { kind: "unreachable"; message: string }
   | { kind: "error"; status: number; body: string; contentType: string }
 
-const CONTEXT_RE = /maximum context length|max input tokens|context length|context window|too many tokens|prompt is too long/i
+export const CONTEXT_RE = /maximum context length|max input tokens|context length|context window|too many tokens|prompt is too long/i
 
 /** UFR's budget body names the numbers: `... Spend=24.0425389, Budget=5.0`. */
 const BUDGET_RE = /Spend=([0-9.]+),\s*Budget=([0-9.]+)/

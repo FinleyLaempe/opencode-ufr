@@ -31,3 +31,22 @@ export async function daemonRequest(paths: Paths, f: FetchLike, path: string, me
     return null
   }
 }
+
+/** The gateway's model list, or null when it cannot be read (not running, refused, malformed). */
+export async function fetchGatewayModels(
+  conn: { port: number; token: string },
+  f: FetchLike,
+  timeoutMs = 10_000,
+): Promise<GatewayModel[] | null> {
+  try {
+    const r = await f(`http://127.0.0.1:${conn.port}/v1/models`, {
+      headers: { Authorization: `Bearer ${conn.token}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!r.ok) return null
+    const j = (await r.json()) as { data?: unknown }
+    return Array.isArray(j.data) ? (j.data as GatewayModel[]) : null
+  } catch {
+    return null
+  }
+}

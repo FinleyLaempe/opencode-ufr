@@ -1,6 +1,5 @@
 import { fileURLToPath } from "node:url"
-import type { OpencodeStamp } from "../daemon/catalog"
-import { daemonRequest } from "../shared/daemon-client"
+import { daemonRequest, fetchGatewayModels } from "../shared/daemon-client"
 import { disconnectAll } from "../shared/keys"
 import { readKeysOwner } from "../shared/keys-owner"
 import { type Paths, resolvePaths } from "../shared/paths"
@@ -76,12 +75,7 @@ async function registerProvider(
     log(`${(e as Error).message} — see daemon.log in the opencode-ufr state directory`)
     return false
   }
-  const list = await fetch(`http://127.0.0.1:${conn.port}/v1/models`, {
-    headers: { Authorization: `Bearer ${conn.token}` },
-    signal: AbortSignal.timeout(10_000),
-  })
-    .then(async (r) => (r.ok ? ((await r.json()) as { data: { id: string; opencode: OpencodeStamp }[] }).data : null))
-    .catch(() => null)
+  const list = await fetchGatewayModels(conn, (u, i) => fetch(u, i))
   if (list === null) {
     log("gateway unreachable — retrying")
     return false

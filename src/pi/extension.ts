@@ -1,0 +1,175 @@
+/**
+ * The omo (senpi / pi) extension: registers the "unifreiburg" provider with
+ * every model the local gateway lists, adds /login unifreiburg (via the
+ * provider's oauth hook) and /ufr-logout, keeps the gateway alive while a
+ * session runs, and lets omo compact on the gateway's context-overflow errors.
+ *
+ * The factory only reads files (plus one short request to an already running
+ * gateway): omo waits for it, and its docs forbid spawning or timers there.
+ */
+
+import { rm } from "node:fs/promises"
+import type { FetchLike } from "../daemon/catalog-source"
+import { CONTEXT_RE } from "../daemon/upstream"
+import type { Conn } from "../plugin/ensure-daemon"
+import { loadConfig } from "../shared/config"
+import { daemonRequest, fetchGatewayModels, type GatewayModel, readDaemonInfo } from "../shared/daemon-client"
+import { readJson, readText, writeFileAtomic } from "../shared/fs"
+import type { Paths } from "../shared/paths"
+import type { SecretStore } from "../shared/secrets"
+import { currentToken, type KeyDeps, piLogin, piLogout } from "./login"
+import { type PiOAuth, PROVIDER_ID, PROVIDER_NAME, piProviderConfig } from "./models"
+
+/** The slice of senpi's ExtensionAPI this extension uses (typed locally: no senpi imports). */
+export type PiApi = {
+  registerProvider(id: string, config: Record<string, unknown>): void
+  registerCommand(name: string, o: { description: string; handler: (args: string, ctx: any) => Promise<void> }): void
+  on(event: string, handler: (event: any, ctx: any) => unknown): void
+}
+
+export type ExtensionDeps = {
+  paths: Paths
+  secrets: SecretStore
+  fetch: FetchLike
+  log: (m: string) => void
+  connect: () => Promise<Conn>
+  heartbeatMs?: number
+  /** Receives the work session_start starts but does not await (tests await it). */
+  onBackground?: (p: Promise<void>) => void
+}
+
+const isGatewayModel = (m: unknown): m is GatewayModel => {
+  const x = m as { id?: unknown; opencode?: { name?: unknown; limit?: { context?: unknown; output?: unknown } } } | null
+  return (
+    typeof x?.id === "string" &&
+    typeof x.opencode?.name === "string" &&
+    typeof x.opencode.limit?.context === "number" &&
+    typeof x.opencode.limit?.output === "number"
+  )
+}
+
+/** The last good model list; a missing or corrupt cache is an empty one. */
+export async function readModelCache(paths: Paths): Promise<GatewayModel[]> {
+  const j = await readJson(paths.piModelsCache).catch(() => null)
+  return Array.isArray(j) ? j.filter(isGatewayModel) : []
+}
+
+export async function writeModelCache(paths: Paths, models: GatewayModel[]): Promise<void> {
+  await writeFileAtomic(paths.piModelsCache, JSON.stringify(models))
+}
+
+/**
+ * omo compacts and retries only on errors it recognises as context overflow.
+ * The gateway passes UFR's own wording through; prefix it with the generic
+ * marker omo knows. Rate-limit and budget errors never match CONTEXT_RE.
+ */
+export function rewriteOverflow(message: any, modelProvider?: string): { message: any } | undefined {
+  if (message?.role !== "assistant" || message.stopReason !== "error") return undefined
+  if ((message.provider ?? modelProvider) !== PROVIDER_ID) return undefined
+  const err = typeof message.errorMessage === "string" ? message.errorMessage : ""
+  if (err.includes("context_length_exceeded") || !CONTEXT_RE.test(err)) return undefined
+  return { message: { ...message, errorMessage: `context_length_exceeded: ${err}` } }
+}
+
+export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> {
+  return async (pi) => {
+    const hasKeys = async () => ((await loadConfig(d.paths.configFile).catch(() => null))?.keys.length ?? 0) > 0
+    const cfg = await loadConfig(d.paths.configFile).catch(() => null)
+    const info = await readDaemonInfo(d.paths).catch(() => null)
+    let token = (await readText(d.paths.tokenFile).catch(() => null))?.trim() || null
+    let port: number | null = info?.port ?? cfg?.port ?? null
+    let models: GatewayModel[] = []
+    if (info && token) {
+      const live = await fetchGatewayModels({ port: info.port, token }, d.fetch, 2_000)
+      if (live && live.length > 0) {
+        models = live
+        await writeModelCache(d.paths, live).catch((e) => d.log(`model cache write failed: ${(e as Error).message}`))
+      }
+    }
+    if (models.length === 0) models = await readModelCache(d.paths)
+
+    const register = () => {
+      pi.registerProvider(PROVIDER_ID, piProviderConfig({ port, token, models, oauth }))
+      d.log(`registered ${PROVIDER_ID} with ${models.length} models`)
+    }
+
+    /** Re-registers from the running gateway. An empty list keeps what is registered (off the VPN, say). */
+    const refresh = async (conn: Conn): Promise<number> => {
+      const live = await fetchGatewayModels(conn, d.fetch)
+      if (!live || live.length === 0) return 0
+      const changed = conn.port !== port || conn.token !== token || JSON.stringify(live) !== JSON.stringify(models)
+      port = conn.port
+      token = conn.token
+      models = live
+      if (changed) register()
+      await writeModelCache(d.paths, live).catch((e) => d.log(`model cache write failed: ${(e as Error).message}`))
+      return live.length
+    }
+
+    const keyDeps: KeyDeps = { paths: d.paths, secrets: d.secrets, fetch: d.fetch, log: d.log, connect: d.connect, refresh }
+    const oauth: PiOAuth = {
+      name: PROVIDER_NAME,
+      login: (cb) => piLogin(cb, keyDeps),
+      refreshToken: async (c) => ({ ...c, access: currentToken(d.paths, c.access) }),
+      getApiKey: (c) => currentToken(d.paths, c.access),
+    }
+
+    // One heartbeat at a time, per session: a slow one (gateway boot) must not pile up.
+    let beat: ReturnType<typeof setInterval> | null = null
+    let beating = false
+    const stopHeartbeat = () => {
+      if (beat) clearInterval(beat)
+      beat = null
+    }
+    const startHeartbeat = () => {
+      if (beat) return
+      beat = setInterval(() => {
+        if (beating) return
+        beating = true
+        void (async () => {
+          const ok = await daemonRequest(d.paths, d.fetch, "/v1/_client/heartbeat", "POST")
+            .then((r) => r?.ok ?? false)
+            .catch(() => false)
+          // Restart the gateway only while keys exist — a logout (here or in opencode) leaves it down.
+          if (!ok && (await hasKeys())) await d.connect().then(refresh).catch((e) => d.log(`gateway restart failed: ${(e as Error).message}`))
+        })().finally(() => {
+          beating = false
+        })
+      }, d.heartbeatMs ?? 60_000)
+    }
+
+    register()
+
+    pi.registerCommand("ufr-logout", {
+      description: "Remove your UFR API keys and uni login (also for opencode)",
+      handler: async (_args, ctx) => {
+        stopHeartbeat()
+        await piLogout(keyDeps)
+        await rm(d.paths.piModelsCache, { force: true })
+        models = []
+        register()
+        ctx?.ui?.notify?.("UFR keys and uni login removed", "info")
+      },
+    })
+
+    pi.on("session_start", (_event, ctx) => {
+      const work = (async () => {
+        if (!(await hasKeys())) {
+          ctx?.ui?.notify?.("Uni Freiburg: run /login unifreiburg to add your UFR API key", "info")
+          return
+        }
+        startHeartbeat()
+        try {
+          await refresh(await d.connect())
+        } catch (e) {
+          d.log(`gateway start failed: ${(e as Error).message}`)
+        }
+      })()
+      d.onBackground?.(work)
+    })
+
+    pi.on("session_shutdown", () => stopHeartbeat())
+
+    pi.on("message_end", (event, ctx) => rewriteOverflow(event?.message, ctx?.model?.provider))
+  }
+}
