@@ -1,6 +1,10 @@
+import type { OpencodeStamp } from "../daemon/catalog"
 import type { FetchLike } from "../daemon/catalog-source"
 import { readJson, readText } from "./fs"
 import type { Paths } from "./paths"
+
+/** One entry of the gateway's GET /v1/models list. */
+export type GatewayModel = { id: string; opencode: OpencodeStamp }
 
 /** What daemon.json holds (written by the daemon at startup). */
 export type DaemonInfo = { port: number; pid: number; version: string }
