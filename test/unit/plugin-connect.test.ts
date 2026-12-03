@@ -3,6 +3,7 @@ import { CONNECT_POLL_MS, credentialToInput, registerConnect, UFR_INTEGRATION_ID
 import { daemonRequest } from "../../src/shared/daemon-client"
 import { loadConfig, mergeConfig, saveConfig } from "../../src/shared/config"
 import { applyConnect } from "../../src/shared/connect"
+import { readKeysOwner, writeKeysOwner } from "../../src/shared/keys-owner"
 import { daemonEnv } from "../support/daemon-env"
 
 let env: Awaited<ReturnType<typeof daemonEnv>> | null = null
@@ -341,5 +342,60 @@ describe("watcher: overlapping polls", () => {
     await new Promise((r) => setTimeout(r, 600)) // ~30 poll ticks while registration is slow
     stop()
     expect(registrations).toBe(1)
+  })
+})
+
+describe("shared keyring marker", () => {
+  test("a start with an unchanged credential does not overwrite keys set in omo", async () => {
+    env = await daemonEnv({ keys: {} })
+    const cred = { type: "key", key: "k1" }
+    const first = await registerConnect({ ctx: dynamicCtx(() => cred).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    first.stop()
+    expect(await env.secrets.get("key1")).toBe("k1")
+    // omo's /login replaces the keys and takes the marker, keeping opencode's signature
+    await applyConnect({ keys: "omo-key" }, { paths: env.paths, secrets: env.secrets })
+    await writeKeysOwner(env.paths, { setBy: "omo", opencodeSig: (await readKeysOwner(env.paths))!.opencodeSig })
+    // opencode starts again with its unchanged credential
+    const second = await registerConnect({ ctx: dynamicCtx(() => cred).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    second.stop()
+    expect(await env.secrets.get("key1")).toBe("omo-key")
+    expect((await readKeysOwner(env.paths))!.setBy).toBe("omo")
+  })
+
+  test("a changed opencode credential is applied and takes the marker", async () => {
+    env = await daemonEnv({ keys: {} })
+    const first = await registerConnect({ ctx: dynamicCtx(() => ({ type: "key", key: "k1" })).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    first.stop()
+    const sig1 = (await readKeysOwner(env.paths))!.opencodeSig
+    await applyConnect({ keys: "omo-key" }, { paths: env.paths, secrets: env.secrets })
+    await writeKeysOwner(env.paths, { setBy: "omo", opencodeSig: sig1 })
+    const second = await registerConnect({ ctx: dynamicCtx(() => ({ type: "key", key: "k2" })).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    second.stop()
+    expect(await env.secrets.get("key1")).toBe("k2")
+    const owner = (await readKeysOwner(env.paths))!
+    expect(owner.setBy).toBe("opencode")
+    expect(owner.opencodeSig).not.toBe(sig1)
+  })
+
+  test("removing the connection while running wipes and clears opencodeSig", async () => {
+    env = await daemonEnv({ keys: {} })
+    let cred: unknown = { type: "key", key: "k1" }
+    const { stop, applyNow } = await registerConnect({ ctx: dynamicCtx(() => cred).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    expect((await readKeysOwner(env.paths))!.opencodeSig).toMatch(/^[0-9a-f]{64}$/)
+    cred = null
+    await applyNow()
+    stop()
+    expect(await env.secrets.get("key1")).toBeNull()
+    expect(await readKeysOwner(env.paths)).toEqual({ setBy: "opencode" })
+  })
+
+  test("the marker never contains a key or the uni password", async () => {
+    env = await daemonEnv({ keys: {} })
+    const cred = { type: "key", key: "sk-secret-123", metadata: { login: "xx0000@uni-freiburg.de", password: "pw-secret-456" } }
+    const r = await registerConnect({ ctx: dynamicCtx(() => cred).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    r.stop()
+    const text = await Bun.file(env.paths.keysOwnerFile).text()
+    expect(text).not.toContain("sk-secret-123")
+    expect(text).not.toContain("pw-secret-456")
   })
 })

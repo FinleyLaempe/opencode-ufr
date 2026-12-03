@@ -3,6 +3,7 @@ import { UFR_INTEGRATION_ID } from "../../src/plugin/connect"
 import { ensureDaemon, isNewer } from "../../src/plugin/ensure-daemon"
 import { heartbeat, default as plugin, setupPlugin } from "../../src/plugin/index"
 import { loadConfig } from "../../src/shared/config"
+import { writeKeysOwner } from "../../src/shared/keys-owner"
 import { VERSION } from "../../src/shared/version"
 import { daemonEnv } from "../support/daemon-env"
 
@@ -254,6 +255,38 @@ describe("plugin setup: connection gating", () => {
     expect(await env.secrets.get("key1")).toBeNull()
     expect(await env.secrets.get("vpn-login")).toBeNull()
     expect(await env.secrets.get("vpn-pass")).toBeNull()
+    expect((await loadConfig(env.paths.configFile)).keys).toEqual([])
+  })
+
+  const notConnectedCtx = (added: any[]) => ({
+    options: { providerId: "ufr-test" },
+    provider: { transform: async (fn: (editor: any) => void) => fn({ add: (x: any) => added.push(x) }) },
+    integration: {
+      transform: async () => {},
+      connection: { active: async () => undefined },
+    },
+  })
+
+  test("not connected, keys set in omo → nothing is wiped", async () => {
+    env = await daemonEnv({ keys: { key1: "k1" } })
+    await writeKeysOwner(env.paths, { setBy: "omo" })
+    process.env.OPENCODE_UFR_HOME = env.home
+    const added: any[] = []
+    const cleanup = await setupPlugin(notConnectedCtx(added), { secrets: env.secrets })
+    if (typeof cleanup === "function") cleanup()
+    expect(added).toHaveLength(0)
+    expect(await env.secrets.get("key1")).toBe("k1")
+    expect((await loadConfig(env.paths.configFile)).keys).toEqual(["key1"])
+  })
+
+  test("not connected, keys set by opencode → wiped as before", async () => {
+    env = await daemonEnv({ keys: { key1: "k1" } })
+    await writeKeysOwner(env.paths, { setBy: "opencode", opencodeSig: "abc" })
+    process.env.OPENCODE_UFR_HOME = env.home
+    const added: any[] = []
+    const cleanup = await setupPlugin(notConnectedCtx(added), { secrets: env.secrets })
+    if (typeof cleanup === "function") cleanup()
+    expect(await env.secrets.get("key1")).toBeNull()
     expect((await loadConfig(env.paths.configFile)).keys).toEqual([])
   })
 

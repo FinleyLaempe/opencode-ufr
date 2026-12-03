@@ -8,6 +8,7 @@
  */
 
 import { applyConnect, splitKeys } from "../shared/connect"
+import { credentialSig, readKeysOwner, writeKeysOwner } from "../shared/keys-owner"
 import type { Paths } from "../shared/paths"
 import { applyKeyChange, disconnectAll } from "../shared/keys"
 
@@ -92,7 +93,10 @@ export async function registerConnect(d: ConnectDeps): Promise<ConnectRegistrati
   // wiped; a later connection re-applies and re-registers).
   type Phase = "registered" | "unregistered" | "disconnected"
   let phase: Phase = d.providerRegistered ? "registered" : "unregistered"
-  let lastApplied = ""
+  // The keyring is shared with omo: start from the signature opencode applied last
+  // (keys-owner marker), so an unchanged credential is not re-applied over keys a
+  // later omo /login set, nor resurrects keys an omo logout removed.
+  let lastApplied = (await readKeysOwner(d.paths).catch(() => null))?.opencodeSig ?? ""
   const applyOnce = async (): Promise<boolean> => {
     try {
       const connection = await ctx.integration.connection.active(UFR_INTEGRATION_ID)
@@ -101,13 +105,14 @@ export async function registerConnect(d: ConnectDeps): Promise<ConnectRegistrati
           phase = "disconnected"
           lastApplied = ""
           const r = await disconnectAll({ paths: d.paths, secrets: d.secrets, fetch: (u, i) => fetch(u, i), log: d.log })
+          await writeKeysOwner(d.paths, { setBy: "opencode" })
           d.log(`unifreiburg removed in opencode — wiped from keyring: ${r.removed.length > 0 ? r.removed.join(", ") : "nothing"}${r.loginRemoved ? " + uni login" : ""}`)
           return true // the disconnect cleaned something up — a state change
         }
         return false
       }
       const cred = (await ctx.integration.connection.resolve(connection)) as CredentialValue
-      const sig = JSON.stringify(formValues(cred)) + "|" + (cred?.key ?? "")
+      const sig = credentialSig(JSON.stringify(formValues(cred)) + "|" + (cred?.key ?? ""))
       let changed = false
       if (sig !== lastApplied) {
         lastApplied = sig
@@ -122,6 +127,7 @@ export async function registerConnect(d: ConnectDeps): Promise<ConnectRegistrati
           lastApplied = "" // retry on the next poll
           return false
         }
+        await writeKeysOwner(d.paths, { setBy: "opencode", opencodeSig: sig })
         if (r.changed) await applyKeyChange({ paths: d.paths, fetch: (u, i) => fetch(u, i), log: d.log })
         changed = true
       }

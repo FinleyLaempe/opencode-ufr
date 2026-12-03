@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import type { OpencodeStamp } from "../daemon/catalog"
 import { daemonRequest } from "../shared/daemon-client"
 import { disconnectAll } from "../shared/keys"
+import { readKeysOwner } from "../shared/keys-owner"
 import { type Paths, resolvePaths } from "../shared/paths"
 import { KeyringStore, type SecretStore } from "../shared/secrets"
 import { VERSION } from "../shared/version"
@@ -173,9 +174,13 @@ export async function setupPlugin(ctx: any, inject: { secrets?: SecretStore } = 
       // the /connect watcher (polling every few seconds) completes it if needed.
       log("unifreiburg connected — registering the provider in the background")
       void registerProviderFn().catch((e) => log(`provider registration failed: ${(e as Error).message}`))
+    } else if ((await readKeysOwner(paths).catch(() => null))?.setBy === "omo") {
+      // The keyring is shared: keys set (or removed) through omo's /login are omo's call.
+      log("keys were set in omo — leaving them")
     } else {
       // A removal while opencode was closed leaves the keyring untouched (the
       // watcher only sees the transition while opencode runs) — wipe it here.
+      // No marker means an install from before omo support: opencode set the keys.
       // A failing loadConfig (a broken config.json) must not reject setupPlugin:
       // the plugin still has to load so /connect can repair the setup.
       const r = await disconnectAll({ paths, secrets, fetch: (u, i) => fetch(u, i), log }).catch((e) => {
