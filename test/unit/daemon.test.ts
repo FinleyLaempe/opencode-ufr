@@ -267,3 +267,15 @@ describe("daemon", () => {
     expect(d.router.inFlight).toBe(0)
   })
 })
+
+describe("daemon: no keys", () => {
+  test("the no_keys error names the steps that work in both tools", async () => {
+    env = await daemonEnv({ keys: {} })
+    const d = await env.start()
+    const res = await env.api(d, "/v1/chat/completions", { method: "POST", body: chatBody })
+    expect(res.status).toBe(401)
+    const text = await res.text()
+    expect(text).toContain("/login unifreiburg")
+    expect(text).toContain("remove and re-add")
+  })
+})

@@ -1,3 +1,4 @@
+import "./no-real-keyring" // also when bun test runs from a subdirectory, where bunfig.toml's preload is not read
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"

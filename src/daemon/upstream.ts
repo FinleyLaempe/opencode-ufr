@@ -10,6 +10,8 @@ export type UpstreamResult =
   | { kind: "unreachable"; message: string }
   | { kind: "error"; status: number; body: string; contentType: string }
 
+/** Rate-limit, throttling and budget wording — never a context overflow, even when it mentions tokens. */
+export const NOT_CONTEXT_RE = /rate.?limit|429|throttl|budget|quota|per minute|tokens per min/i
 export const CONTEXT_RE = /maximum context length|max input tokens|context length|context window|too many tokens|prompt is too long/i
 
 /** UFR's budget body names the numbers: `... Spend=24.0425389, Budget=5.0`. */

@@ -389,6 +389,21 @@ describe("shared keyring marker", () => {
     expect(await readKeysOwner(env.paths)).toEqual({ setBy: "opencode" })
   })
 
+  test("upgrade: a login in omo before the new opencode plugin ever ran is not overwritten", async () => {
+    env = await daemonEnv({ keys: {} })
+    await applyConnect({ keys: "omo-key" }, { paths: env.paths, secrets: env.secrets })
+    await writeKeysOwner(env.paths, { setBy: "omo" }) // no opencodeSig: opencode never recorded one
+    const r = await registerConnect({ ctx: dynamicCtx(() => ({ type: "key", key: "k1" })).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    r.stop()
+    expect(await env.secrets.get("key1")).toBe("omo-key")
+    const owner = (await readKeysOwner(env.paths))!
+    expect(owner.setBy).toBe("omo")
+    expect(owner.opencodeSig).toMatch(/^[0-9a-f]{64}$/) // adopted, so only a real change re-applies
+    const r2 = await registerConnect({ ctx: dynamicCtx(() => ({ type: "key", key: "k2" })).ctx, paths: env.paths, secrets: env.secrets, log: () => {} })
+    r2.stop()
+    expect(await env.secrets.get("key1")).toBe("k2")
+  })
+
   test("the marker never contains a key or the uni password", async () => {
     env = await daemonEnv({ keys: {} })
     const cred = { type: "key", key: "sk-secret-123", metadata: { login: "xx0000@uni-freiburg.de", password: "pw-secret-456" } }

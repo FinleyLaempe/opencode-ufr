@@ -91,7 +91,16 @@ and measured reasoning efforts mapped onto omo's thinking levels.
 opencode and omo share one keyring: keys entered in either tool work in both,
 and **whichever tool you last used to log in or out wins**. If you already
 connected opencode, omo needs no login at all. `/ufr-logout` in omo removes the
-keys and uni login — for opencode too.
+keys and uni login — for opencode too. (omo's built-in `/logout unifreiburg`
+only forgets omo's gateway token; the keys stay. Use `/ufr-logout`.)
+
+After a logout in omo, re-submitting the *same* key in opencode's `/connect`
+is not seen as a change. To log in again, run `/login unifreiburg` in omo, or
+remove the Uni Freiburg integration in opencode's `/connect` and add it again.
+
+Sharing needs the opencode plugin from the same release: an older cached copy
+in opencode still treats the keyring as its own (it wipes or rewrites the keys
+on every start). Update opencode's copy as described under [Update](#update).
 
 omo only routes its task categories (quick, deep, ultrabrain, …) to providers
 you name. To run them on UFR models, add to `~/.omo/omo.jsonc`, for example:

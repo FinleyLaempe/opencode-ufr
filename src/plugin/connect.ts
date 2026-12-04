@@ -96,7 +96,11 @@ export async function registerConnect(d: ConnectDeps): Promise<ConnectRegistrati
   // The keyring is shared with omo: start from the signature opencode applied last
   // (keys-owner marker), so an unchanged credential is not re-applied over keys a
   // later omo /login set, nor resurrects keys an omo logout removed.
-  let lastApplied = (await readKeysOwner(d.paths).catch(() => null))?.opencodeSig ?? ""
+  const owner = await readKeysOwner(d.paths).catch(() => null)
+  let lastApplied = owner?.opencodeSig ?? ""
+  // Upgrade window: omo logged in or out before this plugin version ever recorded a signature.
+  // Adopt opencode's current credential as seen instead of re-applying it over omo's keys.
+  let adopt = owner?.setBy === "omo" && owner.opencodeSig === undefined
   const applyOnce = async (): Promise<boolean> => {
     try {
       const connection = await ctx.integration.connection.active(UFR_INTEGRATION_ID)
@@ -114,6 +118,11 @@ export async function registerConnect(d: ConnectDeps): Promise<ConnectRegistrati
       const cred = (await ctx.integration.connection.resolve(connection)) as CredentialValue
       const sig = credentialSig(JSON.stringify(formValues(cred)) + "|" + (cred?.key ?? ""))
       let changed = false
+      if (adopt) {
+        adopt = false
+        lastApplied = sig
+        await writeKeysOwner(d.paths, { setBy: "omo", opencodeSig: sig })
+      }
       if (sig !== lastApplied) {
         lastApplied = sig
         const input = credentialToInput(cred)

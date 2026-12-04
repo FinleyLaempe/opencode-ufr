@@ -10,7 +10,7 @@
 
 import { rm } from "node:fs/promises"
 import type { FetchLike } from "../daemon/catalog-source"
-import { CONTEXT_RE } from "../daemon/upstream"
+import { CONTEXT_RE, NOT_CONTEXT_RE } from "../daemon/upstream"
 import type { Conn } from "../plugin/ensure-daemon"
 import { loadConfig } from "../shared/config"
 import { daemonRequest, fetchGatewayModels, type GatewayModel, readDaemonInfo } from "../shared/daemon-client"
@@ -67,11 +67,16 @@ export function rewriteOverflow(message: any, modelProvider?: string): { message
   if (message?.role !== "assistant" || message.stopReason !== "error") return undefined
   if ((message.provider ?? modelProvider) !== PROVIDER_ID) return undefined
   const err = typeof message.errorMessage === "string" ? message.errorMessage : ""
-  if (err.includes("context_length_exceeded") || !CONTEXT_RE.test(err)) return undefined
+  if (err.includes("context_length_exceeded") || !CONTEXT_RE.test(err) || NOT_CONTEXT_RE.test(err)) return undefined
   return { message: { ...message, errorMessage: `context_length_exceeded: ${err}` } }
 }
 
+/** How long a request to a UFR model waits for a gateway that session_start is still booting. */
+const BOOT_WAIT_MS = 45_000
+
 export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> {
+  // Per process, not per session: /new, /resume and /reload must not repeat the hint.
+  let loginNoticeShown = false
   return async (pi) => {
     const hasKeys = async () => ((await loadConfig(d.paths.configFile).catch(() => null))?.keys.length ?? 0) > 0
     const cfg = await loadConfig(d.paths.configFile).catch(() => null)
@@ -93,10 +98,20 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
       d.log(`registered ${PROVIDER_ID} with ${models.length} models`)
     }
 
-    /** Re-registers from the running gateway. An empty list keeps what is registered (off the VPN, say). */
+    /**
+     * Re-registers from the running gateway. An empty list keeps the registered models (off the VPN,
+     * say) but still moves them to the gateway's address, which may differ from the cached one.
+     */
     const refresh = async (conn: Conn): Promise<number> => {
       const live = await fetchGatewayModels(conn, d.fetch)
-      if (!live || live.length === 0) return 0
+      if (!live || live.length === 0) {
+        if (conn.port !== port || conn.token !== token) {
+          port = conn.port
+          token = conn.token
+          register()
+        }
+        return 0
+      }
       const changed = conn.port !== port || conn.token !== token || JSON.stringify(live) !== JSON.stringify(models)
       port = conn.port
       token = conn.token
@@ -127,11 +142,12 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
         if (beating) return
         beating = true
         void (async () => {
+          // No keys (never logged in, or logged out in either tool): neither keep a gateway alive nor restart one.
+          if (!(await hasKeys())) return
           const ok = await daemonRequest(d.paths, d.fetch, "/v1/_client/heartbeat", "POST")
             .then((r) => r?.ok ?? false)
             .catch(() => false)
-          // Restart the gateway only while keys exist — a logout (here or in opencode) leaves it down.
-          if (!ok && (await hasKeys())) await d.connect().then(refresh).catch((e) => d.log(`gateway restart failed: ${(e as Error).message}`))
+          if (!ok) await d.connect().then(refresh).catch((e) => d.log(`gateway restart failed: ${(e as Error).message}`))
         })().finally(() => {
           beating = false
         })
@@ -152,21 +168,41 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
       },
     })
 
+    // The gateway boot session_start began; a request to a UFR model waits for it instead of failing.
+    let booting: Promise<void> | null = null
+
     pi.on("session_start", (_event, ctx) => {
+      // Always: a /login later in this session needs it, and each beat checks for keys itself.
+      startHeartbeat()
       const work = (async () => {
         if (!(await hasKeys())) {
-          ctx?.ui?.notify?.("Uni Freiburg: run /login unifreiburg to add your UFR API key", "info")
+          if (!loginNoticeShown) {
+            loginNoticeShown = true
+            ctx?.ui?.notify?.("Uni Freiburg: run /login unifreiburg to add your UFR API key", "info")
+          }
           return
         }
-        startHeartbeat()
         try {
           await refresh(await d.connect())
         } catch (e) {
           d.log(`gateway start failed: ${(e as Error).message}`)
         }
       })()
+      booting = work.finally(() => {
+        if (booting === tracked) booting = null
+      })
+      const tracked = booting
       d.onBackground?.(work)
     })
+
+    pi.on(
+      "before_provider_request",
+      async (_event, ctx) => {
+        if (!booting || ctx?.model?.provider !== PROVIDER_ID) return undefined
+        await Promise.race([booting, Bun.sleep(BOOT_WAIT_MS)])
+        return undefined
+      },
+    )
 
     pi.on("session_shutdown", () => stopHeartbeat())
 

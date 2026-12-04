@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { OpencodeStamp } from "../../src/daemon/catalog"
-import { type PiModel, type PiOAuth, piProviderConfig, thinkingLevelMap, toPiModel } from "../../src/pi/models"
+import { PI_COMPAT, type PiModel, type PiOAuth, piProviderConfig, thinkingLevelMap, toPiModel } from "../../src/pi/models"
 
 function stamp(o: { efforts?: string[]; attachment?: boolean; context?: number; output?: number; cost?: OpencodeStamp["cost"] }): OpencodeStamp {
   const s: OpencodeStamp = {
@@ -71,8 +71,13 @@ describe("toPiModel", () => {
     expect(toPiModel({ id: "x", opencode: stamp({}) }).input).toEqual(["text"])
   })
 
-  test("no price → cost omitted", () => {
-    expect(toPiModel({ id: "x", opencode: stamp({}) }).cost).toBeUndefined()
+  test("no price → cost marked unknown, never missing (omo reads model.cost on every usage chunk)", () => {
+    expect(toPiModel({ id: "x", opencode: stamp({}) }).cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unknown: true })
+  })
+
+  test("every model carries the conservative compat (omo ignores provider-level compat from extensions)", () => {
+    expect(toPiModel({ id: "x", opencode: stamp({}) }).compat).toEqual(PI_COMPAT)
+    expect(PI_COMPAT).toMatchObject({ supportsDeveloperRole: false, supportsStore: false, maxTokensField: "max_tokens" })
   })
 })
 
@@ -84,14 +89,14 @@ describe("piProviderConfig", () => {
       baseUrl: "http://127.0.0.1:47300/v1",
       apiKey: "tok",
       api: "openai-completions",
-      compat: { supportsDeveloperRole: false, supportsStore: false, maxTokensField: "max_tokens" },
     })
     expect((c.models as PiModel[]).map((m) => m.id)).toEqual(["x"])
     expect(c.oauth).toBe(oauth)
   })
 
-  test("before the gateway ever ran: no models, oauth still present", () => {
+  test("before the gateway ever ran: no models, the gateway's default port, oauth still present", () => {
     const c = piProviderConfig({ port: null, token: null, models: [], oauth })
+    expect(c.baseUrl).toBe("http://127.0.0.1:47300/v1")
     expect(c.models).toEqual([])
     expect(c.oauth).toBe(oauth)
   })

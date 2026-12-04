@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs"
 import type { FetchLike } from "../daemon/catalog-source"
 import type { Conn } from "../plugin/ensure-daemon"
 import { applyConnect } from "../shared/connect"
+import { daemonRequest } from "../shared/daemon-client"
 import { applyKeyChange, type DisconnectResult, disconnectAll } from "../shared/keys"
 import { readKeysOwner, writeKeysOwner } from "../shared/keys-owner"
 import type { Paths } from "../shared/paths"
@@ -50,7 +51,11 @@ export async function piLogin(cb: LoginCallbacks, d: KeyDeps): Promise<OAuthCred
   if (r.errors.length > 0) throw new Error(r.errors.join("; "))
   const previous = await readKeysOwner(d.paths).catch(() => null)
   await writeKeysOwner(d.paths, { setBy: "omo", opencodeSig: previous?.opencodeSig })
-  if (r.changed) await applyKeyChange({ paths: d.paths, fetch: d.fetch, log: d.log })
+  if (r.changed) {
+    await applyKeyChange({ paths: d.paths, fetch: d.fetch, log: d.log })
+    // The stopped gateway answers /health for a moment longer; connecting then would hand back the dying one.
+    for (let i = 0; i < 25 && (await daemonRequest(d.paths, d.fetch, "/health"))?.ok; i++) await Bun.sleep(200)
+  }
 
   cb.onProgress?.("Starting the UFR gateway…")
   const conn = await d.connect()

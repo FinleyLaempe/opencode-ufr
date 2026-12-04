@@ -109,6 +109,29 @@ describe("piLogin", () => {
   })
 })
 
+describe("piLogin: key change on a running gateway", () => {
+  test("the old gateway is gone before the new one is reached", async () => {
+    env = await daemonEnv({ keys: {} })
+    const e = env
+    const old = await e.start()
+    let oldAliveAtConnect = true
+    const deps: KeyDeps = {
+      paths: e.paths,
+      secrets: e.secrets,
+      fetch: (u, i) => fetch(u, i),
+      log: () => {},
+      connect: async () => {
+        oldAliveAtConnect = await fetch(`http://127.0.0.1:${old.port}/health`).then((r) => r.ok).catch(() => false)
+        const d = await e.start()
+        return { port: d.port, token: d.token }
+      },
+      refresh: async () => 1,
+    }
+    await piLogin(script(["sk-new", ""]).cb, deps)
+    expect(oldAliveAtConnect).toBe(false)
+  })
+})
+
 describe("piLogout", () => {
   test("wipes keys, login and config and keeps opencode's signature", async () => {
     const { deps } = await setup()

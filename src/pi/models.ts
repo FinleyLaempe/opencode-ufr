@@ -19,8 +19,17 @@ export type PiModel = {
   input: ("text" | "image")[]
   contextWindow: number
   maxTokens: number
-  cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  /** Always present: omo reads model.cost on every usage chunk and does not fill in a missing one for extension models. */
+  cost: { input: number; output: number; cacheRead: number; cacheWrite: number; unknown?: true }
+  /** Per model: omo ignores provider-level compat for extension-registered providers. */
+  compat: typeof PI_COMPAT
 }
+
+/** The gateway's default port; once it has started, config.port keeps the one it took. */
+export const DEFAULT_GATEWAY_PORT = 47300
+
+/** senpi's own shape for "price unknown": shown as unknown, not $0. */
+export const UNKNOWN_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unknown: true } as const
 
 /** What omo stores in its auth.json after /login — only the gateway token, never a UFR key. */
 export type OAuthCredentials = { access: string; refresh: string; expires: number }
@@ -64,9 +73,12 @@ export function toPiModel(m: GatewayModel): PiModel {
     input: s.attachment ? ["text", "image"] : ["text"],
     contextWindow: s.limit.context,
     maxTokens: s.limit.output,
+    cost: s.cost
+      ? { input: s.cost.input, output: s.cost.output, cacheRead: s.cost.cache_read, cacheWrite: s.cost.cache_write }
+      : { ...UNKNOWN_COST },
+    compat: PI_COMPAT,
   }
   if (efforts.length > 0) out.thinkingLevelMap = thinkingLevelMap(efforts)
-  if (s.cost) out.cost = { input: s.cost.input, output: s.cost.output, cacheRead: s.cost.cache_read, cacheWrite: s.cost.cache_write }
   return out
 }
 
@@ -78,11 +90,10 @@ export function piProviderConfig(o: {
 }): Record<string, unknown> {
   return {
     name: PROVIDER_NAME,
-    // Before the gateway ever ran there is no port; no models are listed then, so nothing is sent there.
-    baseUrl: o.port ? `http://127.0.0.1:${o.port}/v1` : "http://127.0.0.1:1/v1",
+    // Before the gateway ever ran there is no port yet: it takes the default one on its first start.
+    baseUrl: `http://127.0.0.1:${o.port ?? DEFAULT_GATEWAY_PORT}/v1`,
     apiKey: o.token ?? "login-required",
     api: "openai-completions",
-    compat: PI_COMPAT,
     models: o.models.map(toPiModel),
     oauth: o.oauth,
   }

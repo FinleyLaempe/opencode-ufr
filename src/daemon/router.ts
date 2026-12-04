@@ -9,6 +9,10 @@ import type { Transport } from "./transport"
 import { type UpstreamResult, callUpstream } from "./upstream"
 import type { SlidingWindow } from "./window"
 
+/** Re-submitting an unchanged key in opencode's /connect is not seen as a change, so name the steps that work. */
+export const NO_KEYS_MESSAGE =
+  "no valid UFR API key configured — run /login unifreiburg in omo, or remove and re-add the Uni Freiburg integration in opencode's /connect"
+
 export type RouterDeps = {
   config: Config
   catalog: () => Catalog
@@ -235,7 +239,7 @@ export class Router {
       this.d.breakers.get(group).onOtherFailure()
       if (k.reason === "no_keys") {
         return this.fail(t0, group, null, 0, true, "no_keys",
-          errorResponse(401, "no_keys", "no valid UFR API key configured — reconnect the Uni Freiburg integration in opencode's /connect"))
+          errorResponse(401, "no_keys", NO_KEYS_MESSAGE))
       }
       // exhausted or all_tried (relay excludes nothing, so all_tried cannot happen — belt and braces)
       return this.fail(t0, group, null, 0, true, "key_pool_exhausted",
@@ -376,7 +380,7 @@ export class Router {
       if (k.kind === "none") {
         if (k.reason === "no_keys") {
           breakers.get(model).onOtherFailure() // model's probe (if any) got no outcome
-          return fail(401, "no_keys", "no valid UFR API key configured — reconnect the Uni Freiburg integration in opencode's /connect")
+          return fail(401, "no_keys", NO_KEYS_MESSAGE)
         }
         if (k.reason === "exhausted") {
           breakers.get(model).onOtherFailure() // model's probe (if any) got no outcome
