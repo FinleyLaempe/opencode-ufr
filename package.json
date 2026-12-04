@@ -1,13 +1,18 @@
 {
   "name": "opencode-ufr",
   "version": "0.2.23",
-  "description": "Uni Freiburg (UFR) Open WebUI models in opencode — local gateway with key pool, UFR-aware rate limiting, circuit breaker and fallbacks",
+  "description": "Uni Freiburg (UFR) Open WebUI models in opencode and omo — local gateway with key pool, UFR-aware rate limiting, circuit breaker and fallbacks",
   "license": "MIT",
   "type": "module",
   "main": "./src/plugin/index.ts",
   "exports": {
     ".": "./src/plugin/index.ts",
     "./tui": "./dist/tui.js"
+  },
+  "pi": {
+    "extensions": [
+      "./src/pi/index.ts"
+    ]
   },
   "dependencies": {
     "@opencode/plugin": "^2.0.23"
@@ -16,6 +21,17 @@
     "@opentui/core": ">=0.5.8",
     "@opentui/solid": ">=0.5.8",
     "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
   },
   "files": [
     "src",
@@ -36,7 +52,9 @@
     "opencode",
     "opencode-plugin",
     "uni-freiburg",
-    "open-webui"
+    "open-webui",
+    "omo",
+    "pi-package"
   ],
   "scripts": {
     "build:tui": "bun scripts/build-tui.ts",
