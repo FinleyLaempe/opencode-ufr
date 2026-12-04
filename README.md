@@ -1,13 +1,13 @@
 # opencode-ufr
 
-An [opencode](https://opencode.ai) provider for **Uni Freiburg's Open WebUI
-models**. A small local gateway runs on your machine, pools your UFR API
+An [opencode](https://opencode.ai) and [omo](#omo) provider for **Uni
+Freiburg's Open WebUI models**. A small local gateway runs on your machine, pools your UFR API
 key, and handles UFR's rate limits and outages so opencode doesn't have to.
 Off campus, it connects through the uni's Fortinet VPN **by itself** — with no
 TUN device, no admin rights and no external tools.
 
 ```
-opencode ⇄ gateway (127.0.0.1) ⇄ [Fortinet tunnel] ⇄ openwebui.uni-freiburg.de
+opencode / omo ⇄ gateway (127.0.0.1) ⇄ [Fortinet tunnel] ⇄ openwebui.uni-freiburg.de
                     │
                     ├─ key pool (your UFR account)
                     ├─ rate-limit pacing, circuit breakers, fallbacks
@@ -69,7 +69,54 @@ Removing the **unifreiburg** integration in opencode's `/connect` panel wipes
 everything: the stored key and uni login are deleted, the gateway stops, and
 the models disappear from the picker on the next opencode start. While
 opencode runs, connecting and removing are noticed within seconds — and even
-if opencode was closed during the removal, the next start wipes what is left.
+if opencode was closed during the removal, the next start wipes what is left
+(unless you logged in through omo since — see below).
+
+## omo
+
+The same package works in [omo](https://github.com/code-yeongyu/oh-my-openagent)
+(and other harnesses on the senpi/pi engine that run on Bun):
+
+```bash
+omo install npm:opencode-ufr
+```
+
+Then run `/login unifreiburg` inside omo. It asks for the same three things as
+opencode's `/connect` (API key, optional uni login and password); they go to
+the OS keyring, never to omo's own files — omo only ever sees the local
+gateway's token. All UFR models show up as
+`unifreiburg/<model>`, with each model's context size, prices, image support
+and measured reasoning efforts mapped onto omo's thinking levels.
+
+opencode and omo share one keyring: keys entered in either tool work in both,
+and **whichever tool you last used to log in or out wins**. If you already
+connected opencode, omo needs no login at all. `/ufr-logout` in omo removes the
+keys and uni login — for opencode too.
+
+omo only routes its task categories (quick, deep, ultrabrain, …) to providers
+you name. To run them on UFR models, add to `~/.omo/omo.jsonc`, for example:
+
+```jsonc
+{
+  "categories": {
+    "quick": { "model": "unifreiburg/ufr/coding-fast" },
+    "deep-low": { "model": "unifreiburg/ufr/coding-fast" },
+    "deep-high": { "model": "unifreiburg/ufr/coding-complex" },
+    "ultrabrain": { "model": "unifreiburg/ufr/reasoning-complex" },
+    "architect": { "model": "unifreiburg/ufr/reasoning-complex" },
+    "unspecified-high": { "model": "unifreiburg/ufr/coding-complex" },
+    "unspecified-low": { "model": "unifreiburg/ufr/coding-fast" },
+    "visual-engineering": { "model": "unifreiburg/ufr/vision-complex" },
+    "writing": { "model": "unifreiburg/ufr/text" },
+    "artistry": { "model": "unifreiburg/ufr/chat" }
+  }
+}
+```
+
+`omo doctor` then reports the categories as usable. To update the package,
+reinstall it: `omo remove npm:opencode-ufr && omo install npm:opencode-ufr`
+(`omo update` updates omo itself only). The extension logs to
+`omo-extension.log` in the opencode-ufr state directory.
 
 ## The built-in VPN
 

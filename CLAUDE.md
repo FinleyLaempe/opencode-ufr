@@ -33,6 +33,7 @@ use it for every manual experiment so a real install is never touched.
 |---|---|
 | `src/daemon/` | the gateway: `router.ts` is the request path, `daemon.ts` wires everything |
 | `src/plugin/` | opencode plugin — only starts the daemon, registers the provider and watches /connect |
+| `src/pi/` | omo (senpi/pi) extension — registers the provider, `/login unifreiburg`, `/ufr-logout`; loaded via `package.json` → `pi.extensions` |
 | `src/shared/` | config, paths, secrets, connect + key lifecycle, models.json schema — used by daemon and plugin |
 | `models.json` | maintained model facts, ships with the package — installs never pull it remotely (see below) |
 | `scripts/` | `release.sh`, `probe-all-contexts.ts` (the primary CI probe), `import-overrides.ts`, measurement scripts `probe-*.py` (run inside the uni network or VPN) |
@@ -65,6 +66,14 @@ use it for every manual experiment so a real install is never touched.
 
 - **Never write, log or print a UFR key.** Keys live only in the OS keyring
   (`Bun.secrets`, service `opencode-ufr`). Error messages name the alias, never the value.
+- **Tests never touch the real OS keyring.** `bunfig.toml` preloads
+  `test/support/no-real-keyring.ts`, which swaps `Bun.secrets` for an in-memory
+  store (a test once wiped the author's keys through `plugin.setup()`).
+  `OPENCODE_UFR_HOME` does **not** isolate the keyring: a manual experiment
+  that logs in or out writes the real `opencode-ufr` keys.
+- **opencode and omo share one keyring; the last login/logout wins.**
+  `keys-owner.json` in the state dir records which tool set the keys — the
+  opencode plugin must consult it before wiping or re-applying.
 - **Tests never talk to the real UFR.** New UFR behaviour → reproduce it in
   `test/support/fake-ufr.ts` first, then write the test.
 - **No `Date.now()` inside `src/daemon/`** — take `now` from the deps so tests run on a fake clock.
