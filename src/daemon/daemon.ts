@@ -350,6 +350,8 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
     const refreshCatalog = async () => {
       // fixes ship with the package; UFR's live list is fetched through the transport (vpn-aware)
       const mf = await loadBundledModels({ bundledPath: o.bundledModelsPath })
+      // A retry whose timer already fired can still be here when stop() runs: send nothing more then.
+      if (stopping) return
       const ufr = await loadUfrModels({ baseUrl: config.upstream.baseUrl, key: keyInfos[0]?.secret ?? null,
         cachePath: p.ufrModelsCache, fetch: (u, i) => transport.fetch(u, i), log })
       catalog = buildCatalog(ufr.models, mf.file, { allowPaid: config.allowPaid, probes: probeStore })
