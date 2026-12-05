@@ -241,6 +241,36 @@ describe("omo extension: gateway lifecycle", () => {
     await pi.handlers.get("session_shutdown")!({}, t.ctx)
   })
 
+  test("login and the heartbeat share one gateway start instead of racing two", async () => {
+    env = await daemonEnv({ keys: {} })
+    const t = deps(env, { heartbeatMs: 5, connectDelayMs: 100 })
+    const pi = fakePi()
+    await createExtension(t.d)(pi.api)
+    await pi.handlers.get("session_start")!({ reason: "startup" }, t.ctx)
+    await t.background()
+    const answers = ["key-a", ""]
+    let i = 0
+    await pi.last().oauth.login({ onPrompt: async () => answers[i++] ?? "", onProgress: () => {} })
+    await Bun.sleep(50)
+    expect(t.connectCalls()).toBe(1)
+    await pi.handlers.get("session_shutdown")!({}, t.ctx)
+  })
+
+  test("a heartbeat already under way when the session ends sends nothing more", async () => {
+    env = await daemonEnv()
+    await env.start()
+    const t = deps(env, { heartbeatMs: 1 })
+    const pi = fakePi()
+    await createExtension(t.d)(pi.api)
+    await pi.handlers.get("session_start")!({ reason: "startup" }, t.ctx)
+    await t.background()
+    await Bun.sleep(30)
+    await pi.handlers.get("session_shutdown")!({}, t.ctx)
+    const after = t.heartbeats()
+    await Bun.sleep(50)
+    expect(t.heartbeats()).toBe(after)
+  })
+
   test("the /login notice is shown once, not on every new session", async () => {
     env = await daemonEnv({ keys: {} })
     const t = deps(env)

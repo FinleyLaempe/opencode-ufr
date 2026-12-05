@@ -121,7 +121,15 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
       return live.length
     }
 
-    const keyDeps: KeyDeps = { paths: d.paths, secrets: d.secrets, fetch: d.fetch, log: d.log, connect: d.connect, refresh }
+    // One gateway start at a time: session_start, the heartbeat and /login may all want one at once,
+    // and parallel starts would spawn competing gateways (the loser of the lock exits).
+    let connecting: Promise<Conn> | null = null
+    const connect = (): Promise<Conn> =>
+      (connecting ??= d.connect().finally(() => {
+        connecting = null
+      }))
+
+    const keyDeps: KeyDeps = { paths: d.paths, secrets: d.secrets, fetch: d.fetch, log: d.log, connect, refresh }
     const oauth: PiOAuth = {
       name: PROVIDER_NAME,
       login: (cb) => piLogin(cb, keyDeps),
@@ -132,22 +140,28 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
     // One heartbeat at a time, per session: a slow one (gateway boot) must not pile up.
     let beat: ReturnType<typeof setInterval> | null = null
     let beating = false
+    // Bumped on stop: a beat already past its first await must not POST or restart anything afterwards.
+    let heartbeatGen = 0
     const stopHeartbeat = () => {
       if (beat) clearInterval(beat)
       beat = null
+      heartbeatGen++
     }
     const startHeartbeat = () => {
       if (beat) return
       beat = setInterval(() => {
         if (beating) return
         beating = true
+        const gen = heartbeatGen
         void (async () => {
           // No keys (never logged in, or logged out in either tool): neither keep a gateway alive nor restart one.
-          if (!(await hasKeys())) return
-          const ok = await daemonRequest(d.paths, d.fetch, "/v1/_client/heartbeat", "POST")
+          if (!(await hasKeys()) || gen !== heartbeatGen) return
+          // Checked at the moment of sending: daemonRequest reads daemon.json and the token first.
+          const send: FetchLike = (u, i) => (gen === heartbeatGen ? d.fetch(u, i) : Promise.reject(new Error("heartbeat stopped")))
+          const ok = await daemonRequest(d.paths, send, "/v1/_client/heartbeat", "POST")
             .then((r) => r?.ok ?? false)
             .catch(() => false)
-          if (!ok) await d.connect().then(refresh).catch((e) => d.log(`gateway restart failed: ${(e as Error).message}`))
+          if (!ok && gen === heartbeatGen) await connect().then(refresh).catch((e) => d.log(`gateway restart failed: ${(e as Error).message}`))
         })().finally(() => {
           beating = false
         })
@@ -183,7 +197,7 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
           return
         }
         try {
-          await refresh(await d.connect())
+          await refresh(await connect())
         } catch (e) {
           d.log(`gateway start failed: ${(e as Error).message}`)
         }
