@@ -127,6 +127,12 @@ reinstall it: `omo remove npm:opencode-ufr && omo install npm:opencode-ufr`
 (`omo update` updates omo itself only). The extension logs to
 `omo-extension.log` in the opencode-ufr state directory.
 
+All UFR models share your keys and their daily budget, so a fallback chain
+that only lists UFR models cannot help once the budget is used up. Give each
+chain a last entry outside UFR; the gateway then answers with OpenAI's
+`insufficient_quota` error, which makes omo switch to that entry right away and
+hold off UFR until the 02:00 reset.
+
 ## The built-in VPN
 
 On the campus network (or the VPN you already run) UFR is reached directly and
@@ -175,26 +181,54 @@ old fixed pause between probe calls is gone, the key pool paces instead.
 
 ## What the gateway does
 
-- Does not throttle requests by default: UFR no longer enforces the old 20
-  requests-per-minute per-key bucket (measured 2026-11-09), so
-  `limits.keyRpm` is 0 (= off). Set a number to wait for a free slot per key
-  again. A real 429 from UFR still puts that key on cooldown.
+- Paces every key below UFR's 20 requests-per-minute bucket (enforced again
+  since December 2026): `limits.keyRpm` is 19, and a request that would exceed
+  it waits for a free slot (up to `limits.keyMaxWaitS`) instead of drawing a
+  429. A config saved by an older version with the then-default 0 (off) is
+  moved to 19 on start; `0` with a changed window or wait is left alone. A
+  real 429 from UFR still puts that key on cooldown.
 - Can enforce a pool-wide cap on requests/hour across all models (off by
   default; `limits.poolPerHour`) — the old ~900/h model-group wall is gone.
 - Runs a circuit breaker per model: after repeated failures it backs off from
   30 s up to 60 minutes before probing again, instead of hammering a walled
   model.
-- Offers the measured `reasoning_effort` values of each model as selectable variants in opencode (cycle them with the variant key). For the OpenAI models it also asks UFR for a reasoning summary (`reasoning_summary: "auto"`) once an effort is chosen, so the reasoning text shows up; without a chosen effort OpenAI returns only token counts.
+- Offers the measured `reasoning_effort` values of each model as selectable variants in opencode (cycle them with the variant key). For models flagged with `reasoning.summary` in `models.json` it also asks UFR for a reasoning summary (`reasoning_summary: "auto"`) once an effort is chosen. UFR's current OpenAI models (`openai/gpt-luna`, `-sol`, `-terra`) return no reasoning text either way, only token counts (measured 2026-12-18).
 - Falls back, when a model is rate-limited or walled, only to models listed
   in `free_escape_order` (in `models.json`), in that order — and never to
-  UFR's external (paid-tier) models unless you set `allowPaid`. Some "local"
-  UFR models (glm-5.x) are still billed per token.
+  UFR's external (paid-tier) models unless you set `allowPaid`. Two "local"
+  UFR models are still billed per token against the daily budget: GLM 5.3
+  Flash ($0.05/Mtok, also behind `ufr/reasoning-complex`) and DeepSeek V4.1
+  Flash ($0.10/Mtok, also behind `ufr/coding-complex`); every other local
+  model is free.
+- Treats UFR's per-key bucket (a 429 `throttling_error`) as a key limit, not a
+  model problem: the key cools down and the same model is retried on another
+  key or after the cooldown. It never trips the model's circuit breaker and
+  never moves to a fallback model.
+- Reports an empty key pool as what it is. All UFR models share your keys,
+  so when every key is over its daily budget the gateway answers OpenAI's
+  `429 insufficient_quota` with `Retry-After` until 02:00; clients like omo
+  then switch to a non-UFR fallback at once instead of trying the next UFR
+  model. When keys are only rate-limited it answers `429 key_pool_exhausted`,
+  names each key's state ("key1 rate-limited for 42 s, key2 over budget until
+  02:00") and sets `Retry-After` to the soonest free key.
+- Blocks a key until 02:00 only on a clear budget answer. A 429 that carries
+  UFR's old, ambiguous `budget_exceeded` body (once used for the per-minute
+  bucket as well) blocks the key for a minute; a second budget answer within
+  15 minutes confirms it.
 - Caps every client request at 4 upstream calls to UFR in total, across
   retries and fallbacks.
 - Retries once with reasoning turned off if a `glm` model spends its whole
   token budget thinking and returns no text.
 - Keeps local stats in the same "% of $5/day" unit UFR's own portal uses, so
   the recorded spend lines up with what you see there.
+- Shows the pool's remaining daily budget: in opencode's sidebar (yellow from
+  80 % used, red when empty), in omo's footer (`UFR $3.12 left`), under
+  `budget` in `GET /v1/_status` (per key, totals, reset time, `warning`) and
+  as the `x-ufr-budget-remaining-usd` header on every chat and relay
+  response, so an orchestrator can split big runs into waves. The gateway log
+  warns at 80 % and 95 %. It is an estimate and a lower bound: spend from the
+  same accounts outside the gateway (web chat, other tools) is invisible until
+  UFR blocks the key, which then counts as fully spent.
 - Survives being killed: if the gateway's lock file is left behind by an
   unclean shutdown, the next start detects it's stale and takes it over
   rather than refusing to start.
@@ -225,7 +259,7 @@ except `port`, which is written on first start):
   "upstream": { "baseUrl": "https://openwebui.uni-freiburg.de/api", "requestTimeoutS": 600 },
   "keys": [],
   "limits": {
-    "keyRpm": 0,
+    "keyRpm": 19,
     "keyWindowS": 60,
     "poolPerHour": 0,
     "poolWindowS": 3600,
