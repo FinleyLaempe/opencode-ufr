@@ -124,6 +124,20 @@ describe("omo extension: registration", () => {
     await pi.handlers.get("session_shutdown")!({}, t.ctx)
   })
 
+  test("the footer shows the remaining UFR budget while the session runs and is cleared at shutdown", async () => {
+    env = await daemonEnv({ config: { dailyBudgetUsd: 5 } })
+    const t = deps(env)
+    const pi = fakePi()
+    const footer: [string, string | undefined][] = []
+    const ctx = { ui: { notify: () => {}, setStatus: (k: string, text: string | undefined) => footer.push([k, text]) } }
+    await createExtension(t.d)(pi.api)
+    await pi.handlers.get("session_start")!({ reason: "startup" }, ctx)
+    await t.background()
+    expect(footer).toEqual([["unifreiburg", "UFR $10.00 left"]])
+    await pi.handlers.get("session_shutdown")!({}, ctx)
+    expect(footer.at(-1)).toEqual(["unifreiburg", undefined])
+  })
+
   test("an empty list from the gateway never replaces registered models or the cache", async () => {
     env = await daemonEnv()
     env.ufr.vpnPage = true // the gateway lists no models

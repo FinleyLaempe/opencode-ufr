@@ -11,6 +11,7 @@ import { sleep } from "../shared/sleep"
 import { startOfUfrDay } from "../shared/time"
 import { VERSION } from "../shared/version"
 import { type BreakerState, BreakerRegistry } from "./breaker"
+import { type BudgetStatus, BudgetAlerts, budgetStatus, budgetWarning } from "./budget"
 import { type Catalog, EMPTY_CATALOG, buildCatalog, listModels } from "./catalog"
 import { type FetchLike, type ModelsSource, loadBundledModels, loadUfrModels } from "./catalog-source"
 import type { ModelsFile } from "../shared/models-file"
@@ -51,6 +52,7 @@ export type StatusJson = {
   vpn: { mode: string; detail: string } | null
   spendToday: Record<string, number>
   dailyBudgetUsd: number
+  budget: BudgetStatus
   /** Rolling-window throughput — what /v1/_status dashboards display as req/s and tok/s. */
   /** Live throughput: requests over `windowMs` (60 s), tokens over the shorter `tokensWindowMs` so tok/s follows a running stream. */
   rates: {
@@ -240,6 +242,7 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
       windowMs: config.limits.keyWindowS * 1000,
       maxWaitMs: config.limits.keyMaxWaitS * 1000,
       now,
+      onChange: (e) => log(`key ${e.alias} blocked (${e.cause}) until ${new Date(e.untilMs).toISOString()}`),
     })
     const pool = new SlidingWindow({
       cap: config.limits.poolPerHour,
@@ -314,8 +317,8 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
           if (stopping) break
           // Probes go through the key pool like real traffic: reserve a key slot
           // per probe and keep the admission (the router keeps a completed
-          // call's too). With the default keyRpm 0 this never waits; a
-          // configured keyRpm keeps probes from oversubscribing it.
+          // call's too), so probes never oversubscribe the per-key keyRpm
+          // limit (with keyRpm 0 this never waits).
           const reserved = keys.acquire()
           if (reserved.kind === "none") break // pool exhausted — the next refresh probes again
           if (reserved.waitMs > 0) await sleep(reserved.waitMs)
@@ -413,23 +416,36 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
         tokensOutPerSec: Math.round(t.tokensOut / tokSec),
       }
     }
-    const status = (): StatusJson => ({
-      version: VERSION,
-      pid: process.pid,
-      port,
-      uptimeMs: now() - startedAt,
-      inFlight: router.inFlight,
-      now: now(),
-      upstream: { ...reach },
-      keys: keys.snapshot(),
-      pool: pool.snapshot(),
-      breakers: breakers.states(),
-      catalog: { ...catalogInfo, models: catalog.models.size, warnings: catalog.warnings },
-      vpn: vpn ? { mode: vpn.status.mode, detail: vpn.status.detail } : null,
-      spendToday: db.spendByKeySince(startOfUfrDay(now())),
-      dailyBudgetUsd: config.dailyBudgetUsd,
-      rates: ratesSnapshot(),
-    })
+    const spendToday = () => db.spendByKeySince(startOfUfrDay(now()))
+    const budgetAlerts = new BudgetAlerts()
+    /** The pool's budget now; logs a warning the first time each threshold is crossed in a UFR day. */
+    const budget = (spend: Record<string, number>): BudgetStatus => {
+      const b = budgetStatus({ keys: keys.snapshot(), spendToday: spend, perKeyUsd: config.dailyBudgetUsd, now: now() })
+      const crossed = budgetAlerts.crossed(b.usedFraction, startOfUfrDay(now()))
+      if (crossed !== null) log(budgetWarning(b, crossed))
+      return b
+    }
+    const status = (): StatusJson => {
+      const spend = spendToday()
+      return {
+        version: VERSION,
+        pid: process.pid,
+        port,
+        uptimeMs: now() - startedAt,
+        inFlight: router.inFlight,
+        now: now(),
+        upstream: { ...reach },
+        keys: keys.snapshot(),
+        pool: pool.snapshot(),
+        breakers: breakers.states(),
+        catalog: { ...catalogInfo, models: catalog.models.size, warnings: catalog.warnings },
+        vpn: vpn ? { mode: vpn.status.mode, detail: vpn.status.detail } : null,
+        spendToday: spend,
+        dailyBudgetUsd: config.dailyBudgetUsd,
+        budget: budget(spend),
+        rates: ratesSnapshot(),
+      }
+    }
 
     let server: ReturnType<typeof startServer> | null = null
     /** How long in-flight requests get to finish before connections and the db are force-closed. */
@@ -475,6 +491,7 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
           router,
           models: () => listModels(catalog),
           status,
+          budgetRemainingUsd: () => budget(spendToday()).remainingUsd,
           draining: () => stopping,
           catalogData: () => ({ ufr: lastUfrModels, file: lastModelsFile }),
           onActivity: () => {
@@ -503,6 +520,8 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
     }, 6 * 3_600_000))
     timers.push(setInterval(() => db.setKv("breakers", JSON.stringify(breakers.snapshot())), 30_000))
     timers.push(setInterval(() => db.prune(now() - 90 * 86_400_000), 86_400_000))
+    // Spend is recorded when a request ends, after its response began: this tick logs a threshold a last stream crossed.
+    timers.push(setInterval(() => budget(spendToday()), 30_000))
     if (o.exitOnIdle !== false) {
       const idleMs = o.idleMs ?? config.idleShutdownMin * 60_000
       timers.push(setInterval(() => {

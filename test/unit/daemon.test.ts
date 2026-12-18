@@ -1,6 +1,7 @@
 import { utimes } from "node:fs/promises"
 import { afterEach, describe, expect, test } from "bun:test"
 import { AlreadyRunningError, acquireLock, releaseLockNonce } from "../../src/daemon/daemon"
+import { Stats } from "../../src/daemon/stats"
 import { loadConfig } from "../../src/shared/config"
 import { daemonEnv } from "../support/daemon-env"
 
@@ -265,6 +266,72 @@ describe("daemon", () => {
     await Bun.sleep(500)
     expect(e.ufr.calls.at(-1)!.aborted).toBe(true)
     expect(d.router.inFlight).toBe(0)
+  })
+})
+
+describe("daemon: budget", () => {
+  const NOON = new Date(2026, 11, 18, 12).getTime() // a fixed clock: the UFR day cannot roll over mid-test
+  /** Writes spend into the daemon's stats db the way finished requests do. */
+  const spend = (e: NonNullable<typeof env>, alias: string, usd: number) => {
+    const s = new Stats(e.paths.statsDb)
+    s.record({ ts: NOON - 1_000, model: "glm-5.2-llmlb", keyAlias: alias, status: 200, promptTokens: 0, completionTokens: 0,
+      costUsd: usd, latencyMs: 1, attempts: 1, errorType: null, poolAdmitted: false })
+    s.close()
+  }
+  const budgetOf = (d: Awaited<ReturnType<NonNullable<typeof env>["start"]>>) => d.status().budget
+
+  test("status budget: local spend per key, a key UFR blocked counts as spent, warning from 80 %", async () => {
+    const e = await setup({ config: { dailyBudgetUsd: 5 } })
+    spend(e, "main", 3.5)
+    spend(e, "alt", 1)
+    const d = await e.start({ now: () => NOON })
+    expect(budgetOf(d)).toMatchObject({ perKeyUsd: 5, spentUsd: 4.5, remainingUsd: 5.5, usedFraction: 0.45, warning: false, estimate: true })
+    expect(budgetOf(d).resetAt).toBe(new Date(2026, 11, 19, 2).toISOString())
+    e.ufr.budget422Keys.add("key-b") // UFR says alt is over budget, whatever the local tally
+    for (let i = 0; i < 3; i++) await e.api(d, "/v1/chat/completions", { method: "POST", body: chatBody })
+    const b = budgetOf(d)
+    expect(b.keys.find((k) => k.alias === "alt")).toEqual({ alias: "alt", spentUsd: 5, remainingUsd: 0, blocked: true })
+    expect(b.keys.find((k) => k.alias === "main")).toMatchObject({ blocked: false })
+    expect(b.remainingUsd).toBeCloseTo(1.5, 3)
+    expect(b.warning).toBe(true)
+  })
+
+  test("each warning threshold is logged once per UFR day", async () => {
+    const e = await setup({ config: { dailyBudgetUsd: 5 } })
+    spend(e, "main", 4.5)
+    spend(e, "alt", 3.5)
+    const lines: string[] = []
+    const d = await e.start({ now: () => NOON, log: (m) => lines.push(m) })
+    d.status()
+    d.status()
+    expect(lines.filter((l) => l.includes("budget 80% used"))).toHaveLength(1)
+    expect(lines.find((l) => l.includes("budget 80% used"))).toContain("main $4.50/$5.00")
+    spend(e, "main", 0.5)
+    spend(e, "alt", 1)
+    d.status()
+    d.status()
+    expect(lines.filter((l) => l.includes("budget 95% used"))).toHaveLength(1)
+    expect(lines.filter((l) => l.includes("budget 80% used"))).toHaveLength(1)
+  })
+
+  test("chat (also streaming) and relay responses carry the remaining budget", async () => {
+    const e = await setup({ config: { dailyBudgetUsd: 5 } })
+    const d = await e.start()
+    const HEADER = "x-ufr-budget-remaining-usd"
+    const chat = await e.api(d, "/v1/chat/completions", { method: "POST", body: chatBody })
+    expect(chat.headers.get(HEADER)).toBe("10.00")
+    expect(((await chat.json()) as any).choices[0].message.content).toBe("Hello")
+    const streamed = await e.api(d, "/v1/chat/completions", {
+      method: "POST",
+      body: JSON.stringify({ model: "glm-5.2-llmlb", stream: true, messages: [{ role: "user", content: "Hi" }] }),
+    })
+    expect(streamed.headers.get("content-type")).toContain("text/event-stream")
+    expect(streamed.headers.get(HEADER)).toBe("10.00")
+    expect(await streamed.text()).toContain("[DONE]")
+    const relayed = await e.api(d, "/v1/_relay", { method: "POST", body: chatBody })
+    expect(relayed.status).toBe(200)
+    expect(relayed.headers.get(HEADER)).toBe("10.00")
+    expect((await e.api(d, "/v1/models")).headers.get(HEADER)).toBeNull()
   })
 })
 

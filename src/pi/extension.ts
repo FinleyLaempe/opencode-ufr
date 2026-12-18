@@ -137,6 +137,18 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
       getApiKey: (c) => currentToken(d.paths, c.access),
     }
 
+    // The footer of the running session (ctx.ui), set by session_start; null outside a session or in print/JSON mode.
+    type FooterUi = { setStatus(key: string, text: string | undefined): void }
+    let footer: FooterUi | null = null
+    /** `UFR $3.12 left` in omo's footer, from the gateway's budget estimate. */
+    const showBudget = async (ui: FooterUi | null) => {
+      if (!ui) return
+      const res = await daemonRequest(d.paths, d.fetch, "/v1/_status")
+      if (!res?.ok || ui !== footer) return
+      const remaining = ((await res.json()) as { budget?: { remainingUsd?: unknown } }).budget?.remainingUsd
+      if (typeof remaining === "number") ui.setStatus(PROVIDER_ID, `UFR $${remaining.toFixed(2)} left`)
+    }
+
     // One heartbeat at a time, per session: a slow one (gateway boot) must not pile up.
     let beat: ReturnType<typeof setInterval> | null = null
     let beating = false
@@ -162,6 +174,7 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
             .then((r) => r?.ok ?? false)
             .catch(() => false)
           if (!ok && gen === heartbeatGen) await connect().then(refresh).catch((e) => d.log(`gateway restart failed: ${(e as Error).message}`))
+          else if (ok) await showBudget(footer)
         })().finally(() => {
           beating = false
         })
@@ -188,6 +201,7 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
     pi.on("session_start", (_event, ctx) => {
       // Always: a /login later in this session needs it, and each beat checks for keys itself.
       startHeartbeat()
+      footer = typeof ctx?.ui?.setStatus === "function" ? ctx.ui : null
       const work = (async () => {
         if (!(await hasKeys())) {
           if (!loginNoticeShown) {
@@ -198,6 +212,7 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
         }
         try {
           await refresh(await connect())
+          await showBudget(footer)
         } catch (e) {
           d.log(`gateway start failed: ${(e as Error).message}`)
         }
@@ -218,7 +233,11 @@ export function createExtension(d: ExtensionDeps): (pi: PiApi) => Promise<void> 
       },
     )
 
-    pi.on("session_shutdown", () => stopHeartbeat())
+    pi.on("session_shutdown", () => {
+      stopHeartbeat()
+      footer?.setStatus(PROVIDER_ID, undefined)
+      footer = null
+    })
 
     pi.on("message_end", (event, ctx) => rewriteOverflow(event?.message, ctx?.model?.provider))
   }

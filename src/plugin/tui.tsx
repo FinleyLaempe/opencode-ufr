@@ -6,7 +6,7 @@
  * (index.ts) needs no changes for this to load.
  *
  * Polls GET /v1/_status every second and appends lines to the right panel:
- * one compact line per pool key (alias, $ spent today or the real spend from
+ * the pool's remaining daily budget, then one compact line per pool key (alias, $ spent today or the real spend from
  * UFR's budget error, daily budget in USD, why it is blocked) above the
  * rates line: requests per minute and live tokens per second (a running
  * stream counts while it streams — see meter.ts).
@@ -45,9 +45,20 @@ type KeyStatus = {
   budgetLimit?: number
 }
 
+/** The budget block of GET /v1/_status (BudgetStatus in budget.ts); absent on older daemons. */
+type Budget = {
+  perKeyUsd: number
+  /** ISO of the next 02:00 local. */
+  resetAt: string
+  keys: unknown[]
+  remainingUsd: number
+  warning: boolean
+}
+
 /** GET /v1/_status — only the fields the sidebar consumes. */
 type Status = {
   rates?: Rates
+  budget?: Budget
   keys?: KeyStatus[]
   spendToday?: Record<string, number>
   dailyBudgetUsd?: number
@@ -90,6 +101,19 @@ function keyLine(k: KeyStatus, s: Status): string {
   return line
 }
 
+/** `UFR $3.12 left of $15.00 · resets 02:00` — the daily budget is per key, the pool has them all. */
+function budgetLine(b: Budget): string {
+  const reset = new Date(b.resetAt)
+  const hhmm = `${String(reset.getHours()).padStart(2, "0")}:${String(reset.getMinutes()).padStart(2, "0")}`
+  return `UFR ${fmtMoney(b.remainingUsd)} left of ${fmtMoney(b.perKeyUsd * b.keys.length)} · resets ${hhmm}`
+}
+
+/** Red once nothing is left, yellow from the daemon's warning threshold on. */
+function budgetColor(b: Budget): string | undefined {
+  if (b.perKeyUsd > 0 && b.remainingUsd <= 0) return "red"
+  return b.warning ? "yellow" : undefined
+}
+
 /** Budget-exhausted keys render red; everything else keeps the default color. */
 function keyColor(k: KeyStatus): string | undefined {
   return k.blockedBy === "budget" ? "red" : undefined
@@ -127,6 +151,9 @@ function RatesLine(props: { paths: Paths }) {
   }
   return (
     <Show when={status()}>
+      <Show when={status()!.budget}>
+        <text fg={budgetColor(status()!.budget!)}>{budgetLine(status()!.budget!)}</text>
+      </Show>
       <For each={status()!.keys ?? []}>
         {(k) => (
           <text fg={keyColor(k)}>{keyLine(k, status()!)}</text>

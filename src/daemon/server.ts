@@ -8,6 +8,8 @@ export type ServerDeps = {
   router: Router
   models: () => unknown[]
   status: () => unknown
+  /** The pool's remaining daily budget in USD, sent as x-ufr-budget-remaining-usd on chat and relay responses. */
+  budgetRemainingUsd: () => number
   /** Raw UFR model list + bundled models.json — for scripts that probe every model. */
   catalogData?: () => { ufr: unknown; file: unknown } | null
   onActivity: () => void
@@ -16,7 +18,15 @@ export type ServerDeps = {
   draining?: () => boolean
 }
 
+const BUDGET_HEADER = "x-ufr-budget-remaining-usd"
+
 export function startServer(d: ServerDeps): { port: number; stop: () => void } {
+  /** Same body stream (streaming responses stay streaming), plus the budget header. */
+  const withBudget = (res: Response): Response => {
+    const headers = new Headers(res.headers)
+    headers.set(BUDGET_HEADER, d.budgetRemainingUsd().toFixed(2))
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: d.port,
@@ -51,7 +61,7 @@ export function startServer(d: ServerDeps): { port: number; stop: () => void } {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return errorResponse(400, "invalid_request", "body must be a JSON object")
         }
-        return d.router.handleChat(body as Record<string, unknown>, req.signal)
+        return withBudget(await d.router.handleChat(body as Record<string, unknown>, req.signal))
       }
       if (route === "POST /v1/_relay") {
         // Scripts (context probes, pdf2md): one raw upstream call through the
@@ -66,7 +76,7 @@ export function startServer(d: ServerDeps): { port: number; stop: () => void } {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return errorResponse(400, "invalid_request", "body must be a JSON object")
         }
-        return d.router.handleRelay(body as Record<string, unknown>, req.signal)
+        return withBudget(await d.router.handleRelay(body as Record<string, unknown>, req.signal))
       }
       if (route === "GET /v1/_catalog") return Response.json(d.catalogData?.() ?? null)
       if (route === "POST /v1/_client/heartbeat") return Response.json({ ok: true })
