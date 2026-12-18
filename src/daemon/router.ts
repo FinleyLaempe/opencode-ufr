@@ -4,6 +4,7 @@ import type { BreakerRegistry } from "./breaker"
 import { type Catalog, resolveModel } from "./catalog"
 import type { KeyPool } from "./keypool"
 import type { ThroughputMeter } from "./meter"
+import { poolFailure } from "./pool-error"
 import { type Stats, costUsd } from "./stats"
 import type { Transport } from "./transport"
 import { type UpstreamResult, callUpstream } from "./upstream"
@@ -32,13 +33,6 @@ export type RouterDeps = {
 type Usage = { prompt: number; completion: number; cached: number; written: number }
 type LoopOk = { ok: true; response: Response; model: string; keyAlias: string; attempts: number; upstreamAbort?: AbortController }
 type LoopFail = { ok: false; response: Response; model: string; keyAlias: string | null; attempts: number; errorType: string }
-
-/** Why no key is usable right now: the soft limiter if one is configured, otherwise UFR's own 429 cooldown. */
-function keyLimitText(l: { keyRpm: number; keyWindowS: number }): string {
-  return l.keyRpm > 0
-    ? `every UFR key is at its limit of ${l.keyRpm} requests per ${l.keyWindowS} s`
-    : "every UFR key is cooling down after a UFR rate-limit answer"
-}
 
 type RawUsage = {
   prompt_tokens?: number
@@ -241,10 +235,9 @@ export class Router {
         return this.fail(t0, group, null, 0, true, "no_keys",
           errorResponse(401, "no_keys", NO_KEYS_MESSAGE))
       }
-      // exhausted or all_tried (relay excludes nothing, so all_tried cannot happen — belt and braces)
-      return this.fail(t0, group, null, 0, true, "key_pool_exhausted",
-        errorResponse(429, "key_pool_exhausted",
-          keyLimitText(this.d.config.limits), k.retryAfterMs))
+      // exhausted (relay excludes nothing, so it cannot be all_tried)
+      const f = poolFailure(this.d.keys, this.d.now(), this.d.config.limits.keyMaxWaitS)
+      return this.fail(t0, group, null, 0, true, f.errorType, f.response)
     }
     if (k.waitMs > 0) {
       try {
@@ -293,11 +286,17 @@ export class Router {
         this.record(t0, group, k.alias, 200, usageOf(json), 1, null, true)
         return Response.json(json)
       }
+      case "key_rate_limited":
+        // UFR's per-key bucket: a key limit, not evidence about the model. The raw pipe
+        // does not retry — the key is cooled down and the caller gets UFR's own 429.
+        this.d.keys.onKeyThrottled(k.alias, r.retryAfterMs)
+        this.d.breakers.get(group).onOtherFailure()
+        this.record(t0, group, k.alias, 429, null, 1, "upstream_key_rate_limited", true)
+        return new Response(r.body, { status: 429, headers: { "content-type": "application/json" } })
       case "rate_limited":
-        // Same body as a bucket 429 — the `budget_exceeded` marker is the only
-        // tell (text/plain, 2026-09-28); a merely rate-limited key that carries
-        // it is budget-blocked until midnight, which is safe.
-        if (r.body.includes("budget_exceeded")) this.d.keys.onBudgetExhausted(k.alias)
+        // The `budget_exceeded` marker is ambiguous (UFR used that body for the bucket
+        // and for the daily budget, text/plain, 2026-09-28): block briefly, confirm later.
+        if (r.body.includes("budget_exceeded")) this.d.keys.onBudgetSuspect(k.alias)
         else this.d.keys.onRateLimited(k.alias, group)
         // A wall on the exact model the script asked for — honest breaker signal.
         this.d.breakers.get(group).onRateLimited()
@@ -376,37 +375,25 @@ export class Router {
         breakers.get(model).onOtherFailure() // model's probe (if any) got no outcome
         return fail(499, "client_closed", "client went away")
       }
-      const k = keys.acquire(tried)
+      let k = keys.acquire(tried)
+      // A tried key that failed on its own (bucket, budget) is still a pool member: the
+      // exclusion only serves moving past a model wall, so without one, look at the whole pool.
+      if (k.kind === "none" && k.reason !== "no_keys" && !rateLimitedHere) k = keys.acquire()
       if (k.kind === "none") {
         if (k.reason === "no_keys") {
           breakers.get(model).onOtherFailure() // model's probe (if any) got no outcome
           return fail(401, "no_keys", NO_KEYS_MESSAGE)
         }
-        if (k.reason === "exhausted") {
-          breakers.get(model).onOtherFailure() // model's probe (if any) got no outcome
-          if (rateLimitedHere) giveUp(model) // the wall counts toward the breaker threshold even here
-          // The two messages tell the user very different remedies: wait a minute
-          // vs. wait for midnight. The pool alone cannot tell why a key is
-          // blocked, so read it off the snapshot's budget marker. When UFR's
-          // budget bodies named the numbers, show per-key spend — the reset time
-          // is still unknown here (the probe, not the error body, knows it).
-          const blocked = keys.snapshot().filter((s) => s.blockedBy === "budget")
-          if (blocked.length > 0) {
-            const withSpend = blocked.filter((s) => s.budgetSpend !== undefined)
-            return fail(429, "key_pool_exhausted",
-              withSpend.length > 0
-                ? `UFR key(s) over budget: ${withSpend.map((s) => `${s.alias} $${s.budgetSpend!.toFixed(2)}`).join(", ")} (limit $${(withSpend[0]!.budgetLimit ?? 0).toFixed(2)}) — reset time unknown, probing`
-                : "a UFR key has exhausted its daily budget (resets at 02:00 local)",
-              k.retryAfterMs)
-          }
-          return fail(429, "key_pool_exhausted",
-            keyLimitText(config.limits),
-            k.retryAfterMs)
+        if (k.reason === "all_tried") {
+          // every usable key already met this model's wall
+          giveUp(model)
+          if (!moveOn()) break
+          continue
         }
-        // all_tried: every usable key already failed on this model
-        if (rateLimitedHere) giveUp(model)
-        if (!moveOn()) break
-        continue
+        breakers.get(model).onOtherFailure() // model's probe (if any) got no outcome
+        if (rateLimitedHere) giveUp(model) // the wall counts toward the breaker threshold even here
+        const f = poolFailure(keys, this.d.now(), config.limits.keyMaxWaitS)
+        return { ok: false, ...f, model, keyAlias: lastKey, attempts }
       }
       if (k.waitMs > 0) {
         try {
@@ -466,12 +453,18 @@ export class Router {
           breakers.get(model).onSuccess()
           this.d.onUpstream?.(true, "")
           return { ok: true, response: r.response, model, keyAlias: k.alias, attempts, upstreamAbort: upstreamAbort ?? undefined }
+        case "key_rate_limited":
+          // UFR's per-key bucket: a key limit, never a model wall — no strike, no fallback.
+          // The key cools down and rejoins the candidates for this same model.
+          keys.onKeyThrottled(k.alias, r.retryAfterMs)
+          breakers.get(model).onOtherFailure() // clears a probe, no strike
+          tried.delete(k.alias)
+          continue
         case "rate_limited":
-          // UFR's daily-budget 429 and its bucket 429 share one body — the
-          // `budget_exceeded` marker is the only tell (text/plain, 2026-09-28).
-          // A bucket 429 carrying it budget-blocks a merely rate-limited key:
-          // acceptable, that clears at midnight too.
-          if (r.body.includes("budget_exceeded")) keys.onBudgetExhausted(k.alias)
+          // UFR's daily-budget 429 and its bucket 429 once shared one body — the
+          // `budget_exceeded` marker is the only tell (text/plain, 2026-09-28), so it only
+          // suspects the budget: a short block, confirmed by the next budget signal.
+          if (r.body.includes("budget_exceeded")) keys.onBudgetSuspect(k.alias)
           else keys.onRateLimited(k.alias, model)
           rateLimitedHere = true
           if (tried.size >= Math.min(2, keys.size)) {
@@ -489,7 +482,7 @@ export class Router {
           // do NOT giveUp(model) — the breaker must not wall a model every other
           // key can still answer — and do not advance the model either: the next
           // acquire picks an untried key, and once every key is budget-blocked
-          // acquire reports exhausted, which surfaces the budget message below.
+          // acquire reports exhausted, which surfaces the pool failure above.
           breakers.get(model).onOtherFailure() // a budget 400 is no wall evidence
           keys.onBudgetExhausted(k.alias, r.spend, r.limit)
           continue

@@ -4,6 +4,8 @@ import type { Transport } from "./transport"
 export type UpstreamResult =
   | { kind: "ok"; response: Response }
   | { kind: "rate_limited"; status: number; body: string }
+  /** UFR's per-key bucket (429 `throttling_error` for an end_user) — a key limit, never a model wall. */
+  | { kind: "key_rate_limited"; status: 429; body: string; retryAfterMs?: number }
   | { kind: "budget_exhausted"; status: number; body: string; spend?: number; limit?: number }
   | { kind: "context_overflow"; status: number; body: string }
   | { kind: "auth_invalid"; status: number; body: string }
@@ -93,7 +95,13 @@ export async function callUpstream(o: {
     const m = BUDGET_RE.exec(body)
     return { kind: "budget_exhausted", status: res.status, body, spend: m?.[1] ? Number(m[1]) : undefined, limit: m?.[2] ? Number(m[2]) : undefined }
   }
-  if (res.status === 429) return { kind: "rate_limited", status: 429, body }
+  if (res.status === 429) {
+    if (body.includes("throttling_error") && (body.includes("end_user") || body.includes("Limit type: requests"))) {
+      const seconds = Number(res.headers.get("retry-after"))
+      return { kind: "key_rate_limited", status: 429, body, retryAfterMs: seconds > 0 ? seconds * 1000 : undefined }
+    }
+    return { kind: "rate_limited", status: 429, body }
+  }
   // UFR blocks single models with `403 litellm.PermissionDeniedError: Model is blocked` (seen 2026-11-11 on
   // gemma-4-12b). That says nothing about the key: treating it as auth_invalid took every key out of the
   // pool for 10 minutes and killed all other models with it.

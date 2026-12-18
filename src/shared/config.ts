@@ -33,7 +33,7 @@ export const DEFAULTS: Config = {
   upstream: { baseUrl: "https://openwebui.uni-freiburg.de/api", requestTimeoutS: 600 },
   keys: [],
   limits: {
-    keyRpm: 0, // 0 = per-key limiter off: no queueing, no waiting. UFR no longer enforces a 20/min bucket (measured 2026-11-09); real 429s still cool the key down. Set a number to re-enable.
+    keyRpm: 19, // UFR enforces 20 requests/min per key again (429 throttling_error "Current limit: 20", measured 2026-12-18); one slot of margin. 0 = limiter off.
     keyWindowS: 60,
     keyMaxWaitS: 60,
     poolPerHour: 0, // 0 = pool limiter off. The old ~900/h model-group wall is gone (verified 2026-10-06); set a number to re-enable.
@@ -160,14 +160,15 @@ export function mergeConfig(raw: unknown, warn?: (msg: string) => void): Config 
     deleteKey(cfg as unknown as Record<string, unknown>, key)
     warn?.(`config: dropping removed key "${key}" — ${why}`)
   }
-  // Old versions saved their default per-key limiter (19 requests / 60 s, wait up to
-  // 60 s) into every config.json, so changing the default would never reach an
-  // existing install. UFR stopped enforcing that bucket (2026-11-09): migrate the
-  // untouched old defaults to "off"; any value the user changed is left alone.
+  // Every config.json carries the per-key limiter of the version that saved it, so a
+  // changed default never reaches an existing install on its own. 0.2.x-0.3.1 saved
+  // "off" (keyRpm 0) while UFR had dropped its 20/min bucket (2026-11-09); UFR enforces
+  // it again (2026-12-18): migrate that untouched old default to 19. Any value the
+  // user changed (a different rate, window or wait) is left alone.
   const lim = cfg.limits as Partial<Config["limits"]> | null | undefined
-  if (lim && (lim.keyRpm === 19 || lim.keyRpm === 18) && lim.keyWindowS === 60 && lim.keyMaxWaitS === 60) {
-    lim.keyRpm = 0
-    warn?.("config: limits.keyRpm 19 was the old default and is now 0 (no per-key throttling) — UFR no longer enforces the 20/min bucket")
+  if (lim && lim.keyRpm === 0 && lim.keyWindowS === 60 && lim.keyMaxWaitS === 60) {
+    lim.keyRpm = DEFAULTS.limits.keyRpm
+    warn?.("config: limits.keyRpm 0 was the old default and is now 19 — UFR enforces its 20 requests/min per-key bucket again")
   }
   // Type validation first: a present-but-mistyped section (e.g. "limits": null)
   // must be reported as a type error, not as an unknown key.

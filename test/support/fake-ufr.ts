@@ -29,15 +29,31 @@ export const BUDGET_422_BODY = JSON.stringify({
   },
 })
 
+/** UFR's real per-key bucket 429 (2026-12-18): JSON `throttling_error`, no budget marker (Retry-After: 60 seen on the same body 2026-11-09). */
+export const THROTTLING_BODY = JSON.stringify({
+  error: {
+    message:
+      "Rate limit exceeded for end_user: a70e838a-71a2-482e-a7c4-3e1fee7ad814. Limit type: requests. Current limit: 20, Remaining: 0. Limit resets at: 2026-12-18 23:05:56 UTC",
+    type: "throttling_error",
+  },
+})
+
 /** What UFR serves on every path when the caller is not on the VPN — with HTTP 200. */
 export const VPN_PAGE =
   '<!DOCTYPE html><html lang="de"><head><title>Zugriff eingeschränkt | VPN erforderlich | Open WebUI</title></head><body>VPN</body></html>'
 
-/** bucket: requests per key per windowMs before a 429; 0 (default) = unlimited. */
-export type FakeUfrOptions = { keys?: string[]; bucket?: number; windowMs?: number; models?: unknown[] }
+/** bucket: requests per key per windowMs before a 429; default 20 like UFR, 0 = unlimited. now: the bucket's clock, so a test that fakes the router's clock moves the bucket with it. */
+export type FakeUfrOptions = { keys?: string[]; bucket?: number; windowMs?: number; models?: unknown[]; now?: () => number }
 export type FakeCall = { key: string; model: string; stream: boolean; body: Record<string, any>; at: number; aborted: boolean }
 
 const text429 = () => new Response(BUDGET_BODY, { status: 429, headers: { "content-type": "text/plain; charset=utf-8" } })
+
+/** A model-level 429 without the budget marker (qwen3.5-9b, 2026-11-11): text/plain, no JSON, no Retry-After. */
+const noDeployments429 = () =>
+  new Response("litellm.RateLimitError: No deployments available for selected model", { status: 429, headers: { "content-type": "text/plain; charset=utf-8" } })
+
+const bucket429 = () =>
+  new Response(THROTTLING_BODY, { status: 429, headers: { "content-type": "application/json", "retry-after": "60" } })
 
 /** The real 2026-10-07 daily-budget error: 400 application/json, `detail` carries the marker and numbers. */
 const budget400 = () => new Response(EXCEEDED_BUDGET_BODY, { status: 400, headers: { "content-type": "application/json" } })
@@ -49,6 +65,8 @@ const budget422 = () => new Response(BUDGET_422_BODY, { status: 422, headers: { 
 export class FakeUfr {
   calls: FakeCall[] = []
   walled = new Set<string>()
+  /** Models answering 429 "No deployments available" (no budget marker) on every call. */
+  noDeployments = new Set<string>()
   /** Models UFR blocks with `403 litellm.PermissionDeniedError: Model is blocked` (gemma-4-12b, 2026-11-11) — says nothing about the key. */
   blockedModels = new Set<string>()
   rateLimitedKeys = new Set<string>()
@@ -81,9 +99,10 @@ export class FakeUfr {
   static start(o: FakeUfrOptions = {}): FakeUfr {
     const f = new FakeUfr({
       keys: o.keys ?? ["key-a", "key-b", "key-c"],
-      bucket: o.bucket ?? 0, // 0 = no per-key bucket: UFR stopped enforcing 20/min (2026-11-09); pass a number to test throttling
+      bucket: o.bucket ?? 20, // UFR enforces 20/min per key again (2026-12-18); pass 0 for no bucket
       windowMs: o.windowMs ?? 60_000,
       models: o.models ?? UFR_RAW_MODELS,
+      now: o.now ?? Date.now,
     })
     f.server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: (req) => f.handle(req) })
     return f
@@ -117,7 +136,7 @@ export class FakeUfr {
       return Response.json({ error: { message: "Invalid JSON body", code: 400 } }, { status: 400 })
     }
     const priorCallsToModel = this.calls.filter((c) => c.model === String(body.model)).length
-    const call: FakeCall = { key, model: String(body.model), stream: body.stream === true, body, at: Date.now(), aborted: false }
+    const call: FakeCall = { key, model: String(body.model), stream: body.stream === true, body, at: this.o.now(), aborted: false }
     this.calls.push(call)
     req.signal.addEventListener("abort", () => {
       call.aborted = true
@@ -129,12 +148,13 @@ export class FakeUfr {
     const walledNow = this.walled.has(call.model) || (this.wallAfterFirst.has(call.model) && priorCallsToModel >= 1)
     if (this.budgetDeadKeys.has(key)) return budget400() // before the bucket check: a dead key stays dead
     if (this.budget422Keys.has(key)) return budget422() // ditto, the 2026-11-13 shape
+    if (this.noDeployments.has(call.model)) return noDeployments429()
     if (this.rateLimitedKeys.has(key) || walledNow) return text429()
-    const now = Date.now()
+    const now = this.o.now()
     const recent = (this.admissions.get(key) ?? []).filter((t) => t > now - this.o.windowMs)
     if (this.o.bucket > 0 && recent.length >= this.o.bucket) {
       this.admissions.set(key, recent) // rejected requests do not count
-      return text429()
+      return bucket429()
     }
     recent.push(now)
     this.admissions.set(key, recent)

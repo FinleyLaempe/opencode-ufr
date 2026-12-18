@@ -34,6 +34,24 @@ describe("callUpstream", () => {
     if (r.kind === "rate_limited") expect(r.body).toContain("budget_exceeded")
   })
 
+  test("UFR's per-key bucket 429 is key_rate_limited with its Retry-After, not a model wall", async () => {
+    const bucketed = FakeUfr.start({ bucket: 1 })
+    try {
+      const spend = () => call({ baseUrl: bucketed.baseUrl })
+      expect((await spend()).kind).toBe("ok")
+      const r = await spend()
+      expect(r).toMatchObject({ kind: "key_rate_limited", status: 429, retryAfterMs: 60_000 })
+      if (r.kind === "key_rate_limited") expect(r.body).toContain("throttling_error")
+    } finally {
+      bucketed.stop()
+    }
+  })
+
+  test("a 429 without the bucket wording (No deployments available) stays rate_limited", async () => {
+    ufr.noDeployments.add("glm-5.2-llmlb")
+    expect((await call()).kind).toBe("rate_limited")
+  })
+
   test("401 is auth_invalid", async () => {
     expect((await call({ key: "wrong" })).kind).toBe("auth_invalid")
   })

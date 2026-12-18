@@ -13,8 +13,8 @@ import { TEST_MODELS_FILE, UFR_RAW_MODELS } from "./models"
 
 /** A Router wired to a fake UFR and a fake clock; sleeps advance the clock instantly. */
 export function routerEnv(o: { keys?: string[]; config?: Record<string, unknown>; ufr?: FakeUfrOptions; transport?: Transport; models?: typeof TEST_MODELS_FILE } = {}) {
-  const ufr = FakeUfr.start({ ...o.ufr })
   const clock = new FakeClock(Date.now())
+  const ufr = FakeUfr.start({ now: clock.now, ...o.ufr })
   const config: Config = mergeConfig({ ...o.config, upstream: { baseUrl: ufr.baseUrl, requestTimeoutS: 10 } })
   const keys = new KeyPool(
     (o.keys ?? ["key-a", "key-b", "key-c"]).map((secret, i) => ({ alias: `k${i + 1}`, secret })),

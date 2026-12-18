@@ -11,11 +11,20 @@ export type KeySnapshot = {
   blockedForMs: number
   /** Why the key is blocked right now: a daily-budget 429 or a bucket 429; null when usable. */
   blockedBy: "budget" | "rate" | null
+  /** Blocked short because an ambiguous budget-marker 429 is not yet confirmed as the daily budget. */
+  budgetSuspect?: boolean
   /** Parsed from UFR's budget body, only while budget-blocked and only when UFR named the numbers. */
   budgetSpend?: number
   budgetLimit?: number
   invalid: boolean
 }
+
+/** Why a key was just blocked; `budget_suspect` is the short block after an ambiguous budget-marker 429. */
+export type KeyBlock = { alias: string; cause: "budget" | "budget_suspect" | "rate" | "invalid"; untilMs: number }
+
+/** A marker-429 may be UFR's bucket: a second budget signal within this time confirms the daily budget. */
+const BUDGET_SUSPECT_MS = 15 * 60_000
+const BUDGET_SUSPECT_MIN_BLOCK_MS = 60_000
 
 /** A 401 can be transient (portal hiccup, short-lived token rotation): the key
  *  is skipped for this long, then retried — instead of being dead until restart. */
@@ -31,6 +40,8 @@ type Slot = KeyInfo & {
   budgetLimit?: number
   /** Until when the key is considered invalid (0 = valid); a transient 401 expires. */
   invalidUntil: number
+  /** While in the future, another budget signal on this key is the confirmation of the daily budget. */
+  budgetSuspectUntil: number
   recent429: { at: number; model: string }[]
 }
 
@@ -40,7 +51,7 @@ export class KeyPool {
 
   constructor(
     keys: KeyInfo[],
-    private readonly o: { cap: number; windowMs: number; maxWaitMs: number; now: () => number },
+    private readonly o: { cap: number; windowMs: number; maxWaitMs: number; now: () => number; onChange?: (e: KeyBlock) => void },
   ) {
     this.slots = keys.map((k) => ({
       ...k,
@@ -48,6 +59,7 @@ export class KeyPool {
       blockedUntil: 0,
       blockedBy: null,
       invalidUntil: 0,
+      budgetSuspectUntil: 0,
       recent429: [],
     }))
   }
@@ -112,13 +124,46 @@ export class KeyPool {
     if (usedHalf || acrossModels) {
       // UFR frees a slot at first admission + window; rejected calls do not count.
       const until = Math.max(s.blockedUntil, (s.window.oldest() ?? now) + this.o.windowMs, now + 1_000)
-      // Only the block that actually extends the deadline owns the cause: a rate
-      // block on top of a longer budget block must not relabel it "rate".
-      if (until > s.blockedUntil) {
-        s.blockedUntil = until
-        s.blockedBy = "rate"
-      }
+      this.blockRate(s, until, "rate")
     }
+  }
+
+  /**
+   * UFR's per-key bucket answered 429 (`throttling_error`): the key is certainly at
+   * its limit, whatever our own window thinks. Block it until the window frees,
+   * at least as long as UFR's Retry-After says.
+   */
+  onKeyThrottled(alias: string, retryAfterMs?: number): void {
+    const s = this.find(alias)
+    if (!s) return
+    const now = this.o.now()
+    const until = Math.max((s.window.oldest() ?? now) + this.o.windowMs, now + Math.max(retryAfterMs ?? 0, 1_000))
+    this.blockRate(s, until, "rate")
+  }
+
+  /**
+   * A 429 carrying the `budget_exceeded` marker is ambiguous: UFR used that body for
+   * the bucket and for the daily budget. Block the key briefly like a rate block and
+   * remember the suspicion; the next budget signal within 15 minutes confirms it.
+   */
+  onBudgetSuspect(alias: string): void {
+    const s = this.find(alias)
+    if (!s) return
+    const now = this.o.now()
+    if (s.budgetSuspectUntil > now) {
+      this.onBudgetExhausted(alias)
+      return
+    }
+    s.budgetSuspectUntil = now + BUDGET_SUSPECT_MS
+    this.blockRate(s, Math.max((s.window.oldest() ?? now) + this.o.windowMs, now + BUDGET_SUSPECT_MIN_BLOCK_MS), "budget_suspect")
+  }
+
+  /** Only the block that actually extends the deadline owns the cause: a rate block on top of a longer budget block must not relabel it "rate". */
+  private blockRate(s: Slot, until: number, cause: "rate" | "budget_suspect"): void {
+    if (until <= s.blockedUntil) return
+    s.blockedUntil = until
+    s.blockedBy = "rate"
+    this.o.onChange?.({ alias: s.alias, cause, untilMs: until })
   }
 
   /**
@@ -126,9 +171,8 @@ export class KeyPool {
    * `ExceededBudget` body since 2026-10-07, or the 422 JSON `budget_exceeded`
    * type since 2026-11-13) means this key's $ cap is spent for
    * the day: block it until the next 02:00 local — UFR's limits reset then
-   * (confirmed 2026-11-13; previously assumed midnight). A bucket 429 carries
-   * the identical body (2026-10-07), so a merely rate-limited key can end up
-   * budget-blocked; that only costs until 02:00 and is safe. Never shortens an
+   * (confirmed 2026-11-13; previously assumed midnight). The ambiguous marker
+   * 429 goes through onBudgetSuspect first. Never shortens an
    * existing block. When UFR's body named the numbers, they are kept for the
    * display — and expire with the block.
    */
@@ -138,15 +182,28 @@ export class KeyPool {
     const now = this.o.now()
     // startOfUfrDay(now) at exactly 02:00 would be now itself — +24h always
     // lands in the future, so the block can never be already expired.
-    s.blockedUntil = Math.max(s.blockedUntil, startOfUfrDay(now) + 24 * 3_600_000)
+    const until = Math.max(s.blockedUntil, startOfUfrDay(now) + 24 * 3_600_000)
+    const changed = until > s.blockedUntil || s.blockedBy !== "budget"
+    s.blockedUntil = until
     s.blockedBy = "budget"
+    s.budgetSuspectUntil = 0
     s.budgetSpend = spend
     s.budgetLimit = limit
+    if (changed) this.o.onChange?.({ alias, cause: "budget", untilMs: until })
   }
 
   onInvalid(alias: string): void {
     const s = this.find(alias)
-    if (s) s.invalidUntil = this.o.now() + INVALID_KEY_TTL_MS
+    if (!s) return
+    s.invalidUntil = this.o.now() + INVALID_KEY_TTL_MS
+    this.o.onChange?.({ alias, cause: "invalid", untilMs: s.invalidUntil })
+  }
+
+  /** The snapshot plus when each key can take a request again (blocks and our own window together) — for the "no key free" error. */
+  availability(): (KeySnapshot & { freeInMs: number })[] {
+    const now = this.o.now()
+    const snap = this.snapshot()
+    return this.slots.map((s, i) => ({ ...snap[i]!, freeInMs: Math.max(0, this.availableAt(s) - now) }))
   }
 
   snapshot(): KeySnapshot[] {
@@ -161,6 +218,7 @@ export class KeyPool {
       // carries a stale blockedBy. The parsed spend/limit are display values of
       // the block — they must not outlive it either.
       blockedBy: s.blockedUntil > now ? s.blockedBy : null,
+      ...(s.blockedUntil > now && s.blockedBy === "rate" && s.budgetSuspectUntil > now ? { budgetSuspect: true } : {}),
       ...(s.blockedUntil > now && s.blockedBy === "budget" && s.budgetSpend !== undefined
         ? { budgetSpend: s.budgetSpend, budgetLimit: s.budgetLimit }
         : {}),

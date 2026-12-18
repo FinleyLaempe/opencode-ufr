@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Transport } from "../../src/daemon/transport"
 import { usageOf } from "../../src/daemon/router"
+import { startOfUfrDay } from "../../src/shared/time"
 import { TEST_MODELS_FILE } from "../support/models"
 import { errorOf, routerEnv } from "../support/router-env"
 
@@ -187,11 +188,14 @@ describe("Router, non-streaming", () => {
     expect(e.pool.inWindow()).toBe(1)
   })
 
-  test("by default no per-key limit applies: a burst is never queued", async () => {
+  test("by default a key is paced below UFR's bucket of 20: the 20th request in a window waits", async () => {
     const e = setup({ keys: ["key-a"] })
-    for (let i = 0; i < 40; i++) expect((await e.chat({ model: GLM })).status).toBe(200)
+    for (let i = 0; i < 19; i++) expect((await e.chat({ model: GLM })).status).toBe(200)
     expect(e.sleeps).toEqual([])
-    expect(e.ufr.calls).toHaveLength(40)
+    expect((await e.chat({ model: GLM })).status).toBe(200)
+    expect(e.sleeps).toHaveLength(1)
+    expect(e.sleeps[0]).toBeGreaterThan(0)
+    expect(e.ufr.calls).toHaveLength(20)
   })
 
   test("with every key at its limit, a request waits up to keyMaxWait", async () => {
@@ -211,23 +215,27 @@ describe("Router, non-streaming", () => {
     expect(res.headers.get("retry-after")).toBe("60")
   })
 
-  test("a budget 429 budget-blocks the key instead of only rate-limiting it", async () => {
-    const e = setup()
+  test("a budget-marker 429 only suspects the budget; the next one within 15 minutes confirms it", async () => {
+    const e = setup({ keys: ["key-a"], config: { limits: { keyMaxWaitS: 0 } } })
     e.ufr.rateLimitedKeys.add("key-a")
     await e.chat({ model: GLM })
+    expect(e.keys.snapshot()[0]).toMatchObject({ blockedBy: "rate", budgetSuspect: true, blockedForMs: 60_000 })
+    e.clock.advance(60_000)
+    await e.chat({ model: GLM })
     expect(e.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget" })
-    expect(e.keys.snapshot()[0]!.blockedForMs).toBeGreaterThan(0)
+    expect(e.keys.snapshot()[0]!.blockedForMs).toBeGreaterThan(60_000)
   })
 
-  test("a budget-blocked-only pool surfaces the daily-budget message, not the per-minute one", async () => {
-    const e = setup({ keys: ["key-a"], config: { limits: { keyRpm: 1, keyMaxWaitS: 0 } } })
-    e.ufr.rateLimitedKeys.add("key-a")
-    const res = await e.chat({ model: GLM })
+  test("a rate-blocked-only pool is a key_pool_exhausted with a per-key message and the short wait", async () => {
+    const e = setup({ keys: ["key-a"], ufr: { bucket: 1 }, config: { limits: { keyMaxWaitS: 0 } } })
+    expect((await e.chat({ model: GLM })).status).toBe(200)
+    const res = await e.chat({ model: GLM }) // key-a's bucket is spent: UFR answers the throttling 429
     expect(res.status).toBe(429)
     const err = await errorOf(res)
     expect(err.type).toBe("key_pool_exhausted")
-    expect(err.message).toContain("daily budget")
-    expect(err.message).not.toContain("requests per")
+    expect(err.message).toBe("no UFR key free within 0 s: k1 rate-limited for 60 s (all UFR models share these keys)")
+    expect(res.headers.get("retry-after")).toBe("60")
+    expect(e.breakers.get(GLM).consecutive).toBe(0)
   })
 
   test("a budget-dead key is skipped: the healthy key answers and the dead one is marked with its spend", async () => {
@@ -251,28 +259,70 @@ describe("Router, non-streaming", () => {
     expect(e.keys.snapshot()[0]!.budgetSpend).toBeUndefined()
   })
 
-  test("an all-keys-over-budget pool reports the parsed spend per key", async () => {
-    const e = setup({ keys: ["key-a", "key-b"], ufr: { keys: ["key-a", "key-b"] }, config: { limits: { keyMaxWaitS: 0 } } })
-    e.ufr.budgetDeadKeys.add("key-a")
-    e.ufr.budgetDeadKeys.add("key-b")
+  test("every key over budget is an insufficient_quota 429 until 02:00, and no model's breaker is struck", async () => {
+    const e = setup()
+    for (const key of ["key-a", "key-b", "key-c"]) e.ufr.budget422Keys.add(key)
     const res = await e.chat({ model: GLM })
     expect(res.status).toBe(429)
-    const err = await errorOf(res)
-    expect(err.type).toBe("key_pool_exhausted")
-    expect(err.message).toContain("k1 $24.04")
-    expect(err.message).toContain("k2 $24.04")
-    expect(err.message).toContain("limit $5.00")
-    expect(err.message).not.toContain("requests per")
+    const body = (await res.json()) as { error: { type: string; code: string; message: string } }
+    expect(body.error.type).toBe("insufficient_quota")
+    expect(body.error.code).toBe("insufficient_quota")
+    expect(body.error.message).toBe(
+      "UFR account budget exhausted: all 3 keys over their daily budget (k1, k2, k3 until 02:00). " +
+        "Every UFR model shares this key pool — another UFR model will not help; resets at 02:00 local.",
+    )
+    const untilReset = startOfUfrDay(e.clock.now()) + 24 * 3_600_000 - e.clock.now()
+    expect(res.headers.get("retry-after")).toBe(String(Math.ceil(untilReset / 1000)))
+    expect(e.breakers.get(GLM).consecutive).toBe(0)
+    expect(e.ufr.calls).toHaveLength(3) // no hop to another model on a dead pool
   })
 
-  test("a window-only exhaustion (no 429 at all) keeps the per-minute message", async () => {
+  test("a window-only exhaustion (no 429 at all) names the key's request limit", async () => {
     const e = setup({ keys: ["key-a"], config: { limits: { keyRpm: 1, keyMaxWaitS: 0 } } })
     await e.chat({ model: GLM }) // succeeds; the window is now full without any 429
     const res = await e.chat({ model: GLM })
     expect(res.status).toBe(429)
     const err = await errorOf(res)
     expect(err.type).toBe("key_pool_exhausted")
-    expect(err.message).toContain("requests per 60 s")
+    expect(err.message).toContain("k1 at its request limit for 60 s")
+  })
+
+  test("incident 2026-12-18: two budget-blocked keys and one bucket-limited key wait out the bucket on the same model", async () => {
+    const e = setup({ ufr: { bucket: 1 } })
+    e.ufr.budget422Keys.add("key-b")
+    e.ufr.budget422Keys.add("key-c")
+    expect((await e.chat({ model: GLM })).status).toBe(200) // spends key-a's only bucket slot
+    const res = await e.chat({ model: GLM })
+    expect(res.status).toBe(200)
+    expect(e.ufr.calls.filter((c) => c.key === "key-a")).toHaveLength(3) // ok, bucket 429, ok after the cooldown
+    expect(e.ufr.calls.every((c) => c.model === GLM)).toBe(true) // a key limit does not move the request to another model
+    expect(e.sleeps).toContain(60_000)
+    expect(e.breakers.get(GLM).consecutive).toBe(0)
+    expect(e.keys.snapshot().map((k) => k.blockedBy)).toEqual([null, "budget", "budget"])
+  })
+
+  test("beyond keyMaxWait a pool with a rate-limited and budget-blocked keys reports the rate key's wait, not 02:00", async () => {
+    const e = setup({ ufr: { bucket: 1 }, config: { limits: { keyMaxWaitS: 0 } } })
+    e.ufr.budget422Keys.add("key-b")
+    e.ufr.budget422Keys.add("key-c")
+    await e.chat({ model: GLM })
+    const res = await e.chat({ model: GLM })
+    expect(res.status).toBe(429)
+    const err = await errorOf(res)
+    expect(err.type).toBe("key_pool_exhausted")
+    expect(err.message).toMatch(/^no UFR key free within 0 s: k1 rate-limited for 60 s, k2 over budget until \d\d:\d\d, k3 over budget until \d\d:\d\d \(all UFR models share these keys\)$/)
+    expect(res.headers.get("retry-after")).toBe("60")
+    expect(e.breakers.get(GLM).consecutive).toBe(0)
+  })
+
+  test("a model wall without the budget marker still drives the breaker and the fallback chain", async () => {
+    const e = setup()
+    e.ufr.noDeployments.add(GLM)
+    const res = await e.chat({ model: GLM })
+    expect(res.status).toBe(200)
+    expect(e.ufr.calls.map((c) => c.model)).toEqual([GLM, GLM, GEMMA])
+    expect(e.breakers.get(GLM).consecutive).toBe(1)
+    expect(e.keys.snapshot().every((k) => k.blockedBy === null)).toBe(true)
   })
 
   test("an invalid key is marked and the next key is used", async () => {

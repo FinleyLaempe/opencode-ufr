@@ -143,6 +143,59 @@ describe("KeyPool", () => {
     expect(p.snapshot()[0]!.blockedBy).toBe("budget")
   })
 
+  test("a bucket 429 blocks the key at once, at least for UFR's Retry-After", () => {
+    const c = new FakeClock()
+    const p = mk(c, 1)
+    p.onKeyThrottled("k1")
+    expect(p.snapshot()[0]).toMatchObject({ blockedBy: "rate", blockedForMs: 60_000 }) // a full window without a Retry-After
+    p.onKeyThrottled("k1", 90_000)
+    expect(p.snapshot()[0]!.blockedForMs).toBe(90_000)
+    p.onKeyThrottled("k1")
+    expect(p.snapshot()[0]!.blockedForMs).toBe(90_000) // never shortens
+  })
+
+  test("a budget-marker 429 blocks for a minute; a second one within 15 minutes blocks until 02:00", () => {
+    const c = new FakeClock()
+    c.t = new Date(2026, 9, 7, 14, 30).getTime()
+    const p = mk(c, 1)
+    p.onBudgetSuspect("k1")
+    expect(p.snapshot()[0]).toMatchObject({ blockedBy: "rate", budgetSuspect: true, blockedForMs: 60_000 })
+    c.advance(60_000)
+    expect(alias(p.acquire())).toBe("k1")
+    p.onBudgetSuspect("k1")
+    const reset = new Date(2026, 9, 8, 2).getTime()
+    expect(p.snapshot()[0]).toMatchObject({ blockedBy: "budget", blockedForMs: reset - c.t })
+    expect(p.snapshot()[0]!.budgetSuspect).toBeUndefined()
+  })
+
+  test("a budget-marker 429 after the 15 minute suspicion window is suspected afresh", () => {
+    const c = new FakeClock()
+    const p = mk(c, 1)
+    p.onBudgetSuspect("k1")
+    c.advance(15 * 60_000)
+    p.onBudgetSuspect("k1")
+    expect(p.snapshot()[0]).toMatchObject({ blockedBy: "rate", budgetSuspect: true })
+  })
+
+  test("onChange reports every block set or extended, never a secret", () => {
+    const c = new FakeClock()
+    const seen: { alias: string; cause: string; untilMs: number }[] = []
+    const p = new KeyPool([{ alias: "k1", secret: "s1" }], { cap: 18, windowMs: 60_000, maxWaitMs: 60_000, now: c.now, onChange: (e) => seen.push(e) })
+    p.onBudgetSuspect("k1")
+    p.onKeyThrottled("k1", 10_000) // shorter than the suspect block: no change
+    p.onBudgetExhausted("k1")
+    p.onInvalid("k1")
+    expect(seen.map((e) => e.cause)).toEqual(["budget_suspect", "budget", "invalid"])
+    expect(JSON.stringify(seen)).not.toContain("s1")
+  })
+
+  test("availability adds when each key can take a request again", () => {
+    const c = new FakeClock()
+    const p = mk(c, 2, 18)
+    p.onKeyThrottled("k1", 90_000)
+    expect(p.availability().map((k) => k.freeInMs)).toEqual([90_000, 0])
+  })
+
   test("blockedBy reports the blocking cause and clears when the block passes", () => {
     const c = new FakeClock()
     const p = mk(c, 1, 4)

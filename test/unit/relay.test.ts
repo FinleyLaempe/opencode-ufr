@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { BUDGET_BODY } from "../support/fake-ufr"
+import { BUDGET_BODY, THROTTLING_BODY } from "../support/fake-ufr"
 import { errorOf, routerEnv } from "../support/router-env"
 
 /** The router's relay route: one raw upstream call with central key pacing. */
@@ -64,12 +64,22 @@ describe("handleRelay", () => {
     expect(env.ufr.calls).toHaveLength(1)
   })
 
-  test("a budget 429 budget-blocks the key for the relay route too", async () => {
+  test("a budget-marker 429 only suspects the budget for the relay route too", async () => {
     const env = routerEnv({ keys: ["key-a"] })
     env.ufr.rateLimitedKeys.add("key-a")
     await relay(env, { model: "nuextract3-llmlb" })
-    expect(env.keys.snapshot()[0]).toMatchObject({ blockedBy: "budget" })
+    expect(env.keys.snapshot()[0]).toMatchObject({ blockedBy: "rate", budgetSuspect: true })
     expect(env.keys.snapshot()[0]!.blockedForMs).toBeGreaterThan(0)
+  })
+
+  test("a bucket 429 cools the key down, passes UFR's body through and leaves the breaker alone", async () => {
+    const env = routerEnv({ keys: ["key-a"], ufr: { bucket: 1 } })
+    await relay(env, { model: "nuextract3-llmlb" })
+    const res = await relay(env, { model: "nuextract3-llmlb" })
+    expect(res.status).toBe(429)
+    expect(await res.text()).toBe(THROTTLING_BODY)
+    expect(env.keys.snapshot()[0]).toMatchObject({ blockedBy: "rate" })
+    expect(env.breakers.get("nuextract3-llmlb").consecutive).toBe(0)
   })
 
   test("a 400 ExceededBudget body budget-blocks the key and passes the 400 through", async () => {
