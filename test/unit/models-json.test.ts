@@ -13,7 +13,12 @@ describe("the committed models.json", () => {
     for (const id of file.fallbacks.free_escape_order) expect(file.models[id]).toBeDefined()
   })
 
-  test("the glm models carry the measured price", () => {
-    expect(file.models["glm-5.3-flash-llmlb"]?.price).toMatchObject({ input: 0.1, output: 0.1 })
+  test("the priced local models carry the portal price, the ufr groups their backend's", () => {
+    for (const id of ["glm-5.3-flash-llmlb", "ufr/reasoning-complex"]) {
+      expect(file.models[id]?.price).toMatchObject({ input: 0.05, output: 0.05 })
+    }
+    for (const id of ["deepseek-v4.1-flash-llmlb", "ufr/coding-complex"]) {
+      expect(file.models[id]?.price).toMatchObject({ input: 0.1, output: 0.1 })
+    }
   })
 })

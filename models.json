@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-19",
   "defaults": {
     "context": 131072,
     "max_output": 16384
@@ -15,35 +15,30 @@
     "context_hub": "glm-5.3-flash-llmlb"
   },
   "exclude": [
-    "gpt-oss-120b-llmlb",
-    "openai/gpt-5.4-llmlb",
     "standard-chat-ufr",
-    "standard-reasoning-ufr",
-    "standard-bild-ufr"
+    "standard-bild-ufr",
+    "ufr/chat-standard",
+    "ufr/vision-standard"
   ],
   "aliases": {
-    "gpt-5.6-llmlb": "openai/gpt-5.6-llmlb",
-    "gpt-5.6-sol-llmlb": "openai/gpt-5.6-sol-llmlb",
-    "gpt-5.6-terra-llmlb": "openai/gpt-5.6-terra-llmlb",
     "mistral-large-latest-llmlb": "mistral/mistral-large-latest-llmlb",
-    "codestral-latest-llmlb": "mistral/codestral-latest-llmlb"
+    "codestral-latest-llmlb": "mistral/codestral-latest-llmlb",
+    "openai/gpt-6-luna-llmlb": "openai/gpt-luna",
+    "openai/gpt-6.1-sol-llmlb": "openai/gpt-sol",
+    "openai/gpt-6.1-terra-llmlb": "openai/gpt-terra",
+    "standard-coding-ufr": "ufr/coding-complex",
+    "standard-reasoning-ufr": "ufr/reasoning-complex",
+    "standard-chat-neu": "nemotron-3.5-super-llmlb"
   },
   "models": {
-    "glm-5.2-llmlb": {
-      "context": 1048576,
-      "price": {
-        "input": 0.4,
-        "output": 0.4
-      }
-    },
     "glm-5.3-flash-llmlb": {
       "context": 1048576,
       "price": {
-        "input": 0.1,
-        "output": 0.1,
+        "input": 0.05,
+        "output": 0.05,
         "cache_read": 0
       },
-      "note": "portal-measured 2026-11-09 (direct probe key): 1.05M uncached input tokens = 0.53% of $20 (= $0.10/Mtok); 944k cached_tokens in a following run cost nothing (cached reads free) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "note": "in/out $0.05 from the UFR portal price table 2026-12-19 (was $0.10); cached reads still free — key1's gateway estimate at these prices matched the portal within 2% (2026-12-19) | max_output 131072: UFR accepted max_tokens=131072 (2026-12-19); its only cap is max_model_len 1048576 — the old 16384 default cut off 42 GLM / 15 DeepSeek answers in 14 days | portal-measured 2026-11-09 (direct probe key): 1.05M uncached input tokens = 0.53% of $20 (= $0.10/Mtok); 944k cached_tokens in a following run cost nothing (cached reads free) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "reasoning": {
         "efforts": [
           "none",
@@ -53,19 +48,32 @@
           "high",
           "xhigh"
         ]
-      }
+      },
+      "max_output": 131072
     },
     "gemma-4-31b-llmlb": {
-      "context": 262144
+      "context": 262144,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "gemma-4-12b-llmlb": {
-      "context": 131072
+      "context": 131072,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "gemma-3-27b-llmlb": {
-      "context": 128000
-    },
-    "gpt-oss-120b-llmlb": {
-      "context": 128000
+      "context": 128000,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "mistral-small-4-llmlb": {
       "context": 262144,
@@ -75,18 +83,11 @@
           "high"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key) | context 262144 probed live 2026-11-30 (probe-all-contexts)"
-    },
-    "qwen-3.5-397b-llmlb": {
-      "context": 1048576,
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key) | context 262144 probed live 2026-11-30 (probe-all-contexts)",
       "price": {
-        "input": 0.1,
-        "output": 0.1
-      },
-      "note": "context 1048576 probed live 2026-10-05 (probe-all-contexts)"
-    },
-    "qwen-3.6-27b-llmlb": {
-      "context": 262144
+        "input": 0,
+        "output": 0
+      }
     },
     "qwen-3.8-27b-llmlb": {
       "context": 262144,
@@ -98,38 +99,53 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "qwen3.5-9b-llmlb": {
-      "context": 128000
+      "context": 128000,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "nuextract3-llmlb": {
       "context": 131072,
-      "tools": false
+      "tools": false,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "numarkdown-8b-thinking-llmlb": {
       "context": 24768,
-      "tools": false
+      "tools": false,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "standard-chat-ufr": {
-      "context": 262144
-    },
-    "standard-coding-ufr": {
-      "context": 1048576,
-      "price": {
-        "input": 0.4,
-        "output": 0.4
-      }
-    },
-    "standard-reasoning-ufr": {
       "context": 262144,
       "price": {
-        "input": 0.1,
-        "output": 0.1
-      }
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "standard-bild-ufr": {
-      "context": 262144
+      "context": 262144,
+      "price": {
+        "input": 0,
+        "output": 0
+      },
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
     },
     "ufr/chat": {
       "context": 262144,
@@ -144,7 +160,11 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/chat-fast": {
       "context": 131044,
@@ -158,7 +178,11 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/chat-standard": {
       "context": 262144,
@@ -172,27 +196,30 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "listed by UFR's /api/models but answers 400 \"Invalid model name\" (2026-12-19) — hidden | free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/coding-complex": {
       "context": 1048576,
-      "vision": false,
+      "max_output": 131072,
+      "vision": true,
       "price": {
         "input": 0.1,
         "output": 0.1,
         "cache_read": 0
       },
-      "note": "same backend as glm-5.3-flash-llmlb: portal-measured 2026-11-09 (direct probe key): 1.05M uncached input tokens = 0.53% of $20 (= $0.10/Mtok); 944k cached_tokens in a following run cost nothing (cached reads free) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "reasoning": {
         "efforts": [
           "none",
-          "minimal",
           "low",
-          "medium",
           "high",
           "xhigh"
         ]
-      }
+      },
+      "note": "DeepSeek V4.1 Flash backend (UFR portal price table 2026-12-19 lists \"DeepSeek V4.1 Flash / ufr/coding-complex\"; UFR's 400 names \"DeepSeek V4.1\", 2026-12-19) — swapped with ufr/reasoning-complex since 2026-11-11; vision as deepseek-v4.1-flash-llmlb | reasoning efforts re-measured 2026-12-19: minimal/medium rejected | max_output 131072: UFR accepted max_tokens=131072 (2026-12-19); its only cap is max_model_len 1048576 — the old 16384 default cut off 42 GLM / 15 DeepSeek answers in 14 days"
     },
     "ufr/coding-fast": {
       "context": 262144,
@@ -205,24 +232,31 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/reasoning-complex": {
       "context": 1048576,
+      "max_output": 131072,
       "price": {
-        "input": 0.025,
-        "output": 0.025,
+        "input": 0.05,
+        "output": 0.05,
         "cache_read": 0
       },
-      "note": "same backend as deepseek-v4.1-flash-llmlb: portal-measured 2026-11-09 (direct probe key): 3.87M uncached input tokens (all billed as cache writes) = 0.48% of $20 (= $0.025/Mtok, writes at input price); 3.63M cached_tokens in a following run cost nothing (cached reads free) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "reasoning": {
         "efforts": [
           "none",
+          "minimal",
           "low",
+          "medium",
           "high",
           "xhigh"
         ]
-      }
+      },
+      "note": "GLM 5.3 Flash backend (UFR portal price table 2026-12-19 lists \"GLM 5.3 Flash / ufr/reasoning-complex\"; vLLM tp4, self-identifies as GLM, 2026-12-19) — UFR swapped it with ufr/coding-complex since 2026-11-11 | reasoning efforts re-measured 2026-12-19 (sweep, one key) | max_output 131072: UFR accepted max_tokens=131072 (2026-12-19); its only cap is max_model_len 1048576 — the old 16384 default cut off 42 GLM / 15 DeepSeek answers in 14 days"
     },
     "ufr/reasoning-fast": {
       "context": 262144,
@@ -234,7 +268,11 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/text": {
       "context": 262144,
@@ -244,7 +282,11 @@
           "high"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key) | context 262144 probed live 2026-11-30 (probe-all-contexts)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key) | context 262144 probed live 2026-11-30 (probe-all-contexts)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/vision-complex": {
       "context": 262144,
@@ -277,7 +319,11 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "ufr/vision-standard": {
       "context": 262144,
@@ -291,98 +337,13 @@
           "xhigh"
         ]
       },
-      "note": "reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)"
-    },
-    "openai/gpt-5.6-llmlb": {
-      "context": 1050000,
+      "note": "listed by UFR's /api/models but answers 400 \"Invalid model name\" (2026-12-19) — hidden | free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "price": {
-        "input": 0.2,
-        "output": 1.2,
-        "cache_read": 0.02,
-        "cache_write": 0.25
+        "input": 0,
+        "output": 0
       }
     },
-    "openai/gpt-5.6-sol-llmlb": {
-      "context": 922000,
-      "price": {
-        "input": 5,
-        "output": 30,
-        "cache_read": 0.5,
-        "cache_write": 6.25
-      }
-    },
-    "openai/gpt-5.6-terra-llmlb": {
-      "context": 1000000,
-      "price": {
-        "input": 2,
-        "output": 12,
-        "cache_read": 0.2,
-        "cache_write": 2.5
-      }
-    },
-    "openai/gpt-5.4-llmlb": {
-      "context": 272000,
-      "price": {
-        "input": 2.5,
-        "output": 15,
-        "cache_read": 0.25,
-        "cache_write": 3.125
-      }
-    },
-    "openai/gpt-6-astra-llmlb": {
-      "context": 1050000,
-      "max_output": 128000,
-      "price": {
-        "input": 10,
-        "output": 50,
-        "cache_write": 12.5
-      },
-      "note": "context/max_output from OpenAI's model page (2026-10-07), not probed at UFR; cache_read unknown — billed at full input"
-    },
-    "openai/gpt-6.1-sol-llmlb": {
-      "context": 1050000,
-      "max_output": 128000,
-      "price": {
-        "input": 2,
-        "output": 10,
-        "cache_read": 0.1,
-        "cache_write": 2.5
-      },
-      "note": "context/max_output from OpenAI's model page (2026-10-07), not probed at UFR | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key); reasoning_summary:\"auto\" returns the reasoning text (no effort -> no text)",
-      "reasoning": {
-        "efforts": [
-          "minimal",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
-        "summary": true
-      }
-    },
-    "openai/gpt-6.1-terra-llmlb": {
-      "max_output": 128000,
-      "price": {
-        "input": 1,
-        "output": 5,
-        "cache_read": 0.1,
-        "cache_write": 1.25
-      },
-      "note": "in/out from the UFR portal price table 2026-11-08; cache_read/cache_write use OpenAI's ratios (0.1x / 1.25x); luna cache write measured 2026-11-09 at $0.125/Mtok (= declared); context not probed. cached_tokens and cache_write_tokens reported | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key); reasoning_summary:\"auto\" returns the reasoning text (no effort -> no text)",
-      "reasoning": {
-        "efforts": [
-          "none",
-          "minimal",
-          "low",
-          "medium",
-          "high",
-          "xhigh"
-        ],
-        "summary": true
-      }
-    },
-    "openai/gpt-6-luna-llmlb": {
-      "context": 1050000,
+    "openai/gpt-luna": {
       "max_output": 128000,
       "price": {
         "input": 0.1,
@@ -390,7 +351,7 @@
         "cache_read": 0.01,
         "cache_write": 0.125
       },
-      "note": "context/max_output from OpenAI's model page (2026-10-07), not probed at UFR | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key); reasoning_summary:\"auto\" returns the reasoning text (no effort -> no text)",
+      "note": "UFR's version-less id for openai/gpt-6-luna-llmlb (listed by 2026-12-17): in/out price confirmed 2026-12-18 by UFR's usage.cost (10 in + 5 out = $0.0000035); cache prices and max_output carried over | context not named by UFR (an oversized probe at 1048000 tokens is rejected without a limit) — the gateway's auto-probe supplies it | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-12-18 (sweep, one key); reasoning_summary:\"auto\" returns no reasoning text (2026-12-18, streamed and not)",
       "reasoning": {
         "efforts": [
           "none",
@@ -399,17 +360,47 @@
           "medium",
           "high",
           "xhigh"
-        ],
-        "summary": true
+        ]
       }
     },
-    "openai/gpt-5.3-codex-llmlb": {
-      "context": 1000000,
+    "openai/gpt-sol": {
+      "max_output": 128000,
       "price": {
-        "input": 1.75,
-        "output": 14,
-        "cache_read": 0.175,
-        "cache_write": 2.1875
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.1,
+        "cache_write": 2.5
+      },
+      "note": "UFR's version-less id for openai/gpt-6.1-sol-llmlb (listed by 2026-12-08): in/out price confirmed 2026-12-18 by UFR's usage.cost (10 in + 5 out = $0.00007); cache prices and max_output carried over | context not named by UFR (an oversized probe at 1048000 tokens is rejected without a limit) — the gateway's auto-probe supplies it | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-12-18 (sweep, one key); reasoning_summary:\"auto\" returns no reasoning text (2026-12-18, streamed and not)",
+      "reasoning": {
+        "efforts": [
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
+      }
+    },
+    "openai/gpt-terra": {
+      "max_output": 128000,
+      "price": {
+        "input": 1,
+        "output": 5,
+        "cache_read": 0.1,
+        "cache_write": 1.25
+      },
+      "note": "UFR's version-less id for openai/gpt-6.1-terra-llmlb (listed by 2026-12-17): in/out price confirmed 2026-12-18 by UFR's usage.cost (10 in + 5 out = $0.000035); cache prices and max_output carried over | context not named by UFR (an oversized probe at 1048000 tokens is rejected without a limit) — the gateway's auto-probe supplies it | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-12-18 (sweep, one key); reasoning_summary:\"auto\" returns no reasoning text (2026-12-18, streamed and not)",
+      "reasoning": {
+        "efforts": [
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ]
       }
     },
     "mistral/mistral-large-latest-llmlb": {
@@ -447,11 +438,11 @@
       "context": 1048576,
       "vision": true,
       "price": {
-        "input": 0.025,
-        "output": 0.025,
+        "input": 0.1,
+        "output": 0.1,
         "cache_read": 0
       },
-      "note": "context 1048576 probed live 2026-10-02 (vLLM ContextWindowExceededError named the limit); portal-measured 2026-11-09 (direct probe key): 3.87M uncached input tokens (all billed as cache writes) = 0.48% of $20 (= $0.025/Mtok, writes at input price); 3.63M cached_tokens in a following run cost nothing (cached reads free) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "note": "in/out $0.10 from the UFR portal price table 2026-12-19 (was $0.025); cached reads still free (portal check 2026-12-19) | max_output 131072: UFR accepted max_tokens=131072 (2026-12-19); its only cap is max_model_len 1048576 — the old 16384 default cut off 42 GLM / 15 DeepSeek answers in 14 days | context 1048576 probed live 2026-10-02 (vLLM ContextWindowExceededError named the limit); portal-measured 2026-11-09 (direct probe key): 3.87M uncached input tokens (all billed as cache writes) = 0.48% of $20 (= $0.025/Mtok, writes at input price); 3.63M cached_tokens in a following run cost nothing (cached reads free) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "reasoning": {
         "efforts": [
           "none",
@@ -459,11 +450,12 @@
           "high",
           "xhigh"
         ]
-      }
+      },
+      "max_output": 131072
     },
     "kolibri-1-llmlb": {
       "context": 262144,
-      "note": "context 262144 probed live 2026-10-05 (probe-all-contexts) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | context 262144 probed live 2026-10-05 (probe-all-contexts) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "reasoning": {
         "efforts": [
           "none",
@@ -473,11 +465,15 @@
           "high",
           "xhigh"
         ]
+      },
+      "price": {
+        "input": 0,
+        "output": 0
       }
     },
     "qwen-3.8-flash-next-llmlb": {
       "context": 262144,
-      "note": "context 262144 probed live 2026-11-02 (probe-all-contexts) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | context 262144 probed live 2026-11-02 (probe-all-contexts) | reasoning efforts = the reasoning_effort values UFR answered 200 for, measured 2026-11-11 (sweep, one key)",
       "reasoning": {
         "efforts": [
           "none",
@@ -485,19 +481,28 @@
           "medium",
           "xhigh"
         ]
+      },
+      "price": {
+        "input": 0,
+        "output": 0
       }
     },
     "nemotron-3.5-super-llmlb": {
       "context": 262144,
-      "note": "context 262144 probed live 2026-11-11 (probe-all-contexts)"
-    },
-    "standard-chat-neu": {
-      "context": 262144,
-      "note": "context 262144 probed live 2026-11-13 (probe-all-contexts)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | context 262144 probed live 2026-11-11 (probe-all-contexts)",
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     },
     "inkling-2-mini-llmlb": {
       "context": 256000,
-      "note": "context 256000 probed live 2026-12-02 (probe-all-contexts); tool calls work (finish_reason tool_calls with arguments, one call 2026-12-02)"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | max_output 65536: UFR caps max_tokens only at max_model_len 256000 (2026-12-19); the 16384 default cut off 8 answers in 14 days | context 256000 probed live 2026-12-02 (probe-all-contexts); tool calls work (finish_reason tool_calls with arguments, one call 2026-12-02)",
+      "max_output": 65536,
+      "price": {
+        "input": 0,
+        "output": 0
+      }
     }
   }
 }
