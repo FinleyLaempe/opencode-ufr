@@ -78,7 +78,8 @@ ESP: `SPI seq IV(16) AES-CBC(ip | 1,2,3.. | padLen | 4) HMAC-SHA-256-128`, no ES
 
 ## Behaviour
 - Unanswered request: sent again after 2, 4 and 8 s, given up 8 s later. A repeated incoming message gets
-  the previous answer. A refused port is fatal at once only before the second message.
+  the previous answer. A refused port is fatal at once only before the second message, and only on Linux:
+  Bun does not report it on macOS and Windows, where the retransmissions run out instead.
 - DPD: after 20 s without inbound traffic R-U-THERE; three unanswered are death. NAT keepalive every 20 s.
 - Phase 2: new quick mode at 85 % of the lifetime (RESPONDER-LIFETIME honoured); the old inbound SA lives
   60 s more and is then deleted. Phase 1: the tunnel ends at 90 %; the manager reconnects.

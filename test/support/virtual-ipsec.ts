@@ -271,15 +271,6 @@ export class VirtualIpsecGateway {
     await Promise.all([this.ike, this.natt].map((s) => new Promise<void>((r) => s.close(() => r()))))
   }
 
-  /** Take port 4500 away, so that the client's datagrams get ICMP port unreachable. */
-  async unplug(): Promise<void> {
-    await new Promise<void>((r) => this.natt.close(() => r()))
-  }
-
-  async plug(): Promise<void> {
-    this.natt = await this.bind(this.ports.natt, (data, peer) => this.receiveNatt(data, peer))
-  }
-
   private async bind(port: number, onData: (data: Buffer, peer: RemoteInfo) => void): Promise<Socket> {
     const socket = createSocket("udp4")
     socket.on("message", (data, peer) => {

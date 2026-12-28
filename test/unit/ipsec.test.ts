@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { createSocket } from "node:dgram"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { createSocket, Socket } from "node:dgram"
 import { openIpsecTunnel, type Timing } from "../../src/daemon/vpn/ipsec"
 import type { Tunnel, TunnelInfo } from "../../src/daemon/vpn/tunnel"
 import { PROTO_ESP, PROTO_ISAKMP } from "../../src/daemon/vpn/ike"
@@ -68,15 +68,23 @@ const packet = (n: number) => Buffer.concat([Buffer.from([0x45, 0, 0, 40]), Buff
 
 const deadReason = async (events: EventLog<ClientEvent>) => (await events.wait("dead")).reason
 
-async function freePorts(n: number): Promise<number[]> {
-  const sockets = await Promise.all(Array.from({ length: n }, async () => {
-    const s = createSocket("udp4")
-    await new Promise<void>((r) => s.bind(0, "127.0.0.1", r))
-    return s
-  }))
-  const ports = sockets.map((s) => s.address().port)
-  await Promise.all(sockets.map((s) => new Promise<void>((r) => s.close(() => r()))))
-  return ports
+/** Replaces how the client's sockets connect (the gateway's only bind). */
+function onConnect(connect: (socket: Socket, args: Parameters<Socket["connect"]>) => void): void {
+  const spy = spyOn(Socket.prototype, "connect").mockImplementation(function (this: Socket, ...args: unknown[]) {
+    connect(this, args as Parameters<Socket["connect"]>)
+  })
+  cleanups.push(() => spy.mockRestore())
+}
+
+/** The client's sockets, UDP 500 first. Tests raise errors on them: Bun reports a refused port only on Linux. */
+function clientSockets(): Socket[] {
+  const sockets: Socket[] = []
+  const connect = Socket.prototype.connect
+  onConnect((socket, args) => {
+    sockets.push(socket)
+    connect.apply(socket, args)
+  })
+  return sockets
 }
 
 /** Binding the same port only works once the client's socket is gone. */
@@ -213,22 +221,18 @@ describe("loss and silence", () => {
   })
 
   test("an address that cannot be connected rejects the open", async () => {
-    // connecting to broadcast without SO_BROADCAST fails locally; nothing is sent
-    const opening = openIpsecTunnel({
-      host: "255.255.255.255", psk: PSK, user: USER, pass: PASS,
-      onEstablished: () => {}, onDead: () => {}, onIp: () => {},
-    })
-    await expect(opening).rejects.toThrow("cannot open a socket to the IPsec gateway")
+    onConnect((_, args) => (args as unknown[] as [number, string, (e: Error) => void])[2](new Error("connect ENETUNREACH")))
+    await expect(open({ ike: 500, natt: 4500 })).rejects.toThrow("cannot open a socket to the IPsec gateway: connect ENETUNREACH")
   })
 
   test("a refused port before phase 1 is fatal at once, with the cause", async () => {
-    const [ike, natt] = await freePorts(2)
+    const gw = await gateway()
+    gw.mute = true
     const timers = trackTimers()
-    const { tunnel, events } = await open({ ike: ike!, natt: natt! })
-    // well before the first retransmission at 2 s
-    const { reason } = await events.wait("dead", 1, 1_000)
-    expect(reason).toStartWith("the IPsec gateway did not answer (")
-    expect(reason).toContain("ECONNREFUSED")
+    const sockets = clientSockets()
+    const { tunnel, events } = await open(gw.ports)
+    sockets[0]!.emit("error", new Error("recv ECONNREFUSED"))
+    expect(events.of("dead").map((e) => e.reason)).toEqual(["the IPsec gateway did not answer (recv ECONNREFUSED)"])
     // the manager closes a dead tunnel, maybe twice
     await tunnel.close()
     await tunnel.close()
@@ -237,11 +241,10 @@ describe("loss and silence", () => {
   })
 
   test("one socket error on an established tunnel is not fatal", async () => {
+    const sockets = clientSockets()
     const { gw, tunnel, events } = await establish()
-    await gw.unplug()
-    tunnel.sendIp(packet(1))
-    expect((await events.wait("udp-error")).message).toContain("ECONNREFUSED")
-    await gw.plug()
+    sockets[1]!.emit("error", new Error("recv ECONNREFUSED"))
+    expect(events.of("udp-error").map((e) => e.message)).toEqual(["ipsec: udp error: recv ECONNREFUSED"])
     gw.sendIp(packet(2))
     expect((await events.wait("ip")).data).toEqual(packet(2))
     tunnel.sendIp(packet(3))
