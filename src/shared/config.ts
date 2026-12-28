@@ -5,7 +5,7 @@ export type Config = {
   schema: 1
   port: number | null
   transport: { type: "direct" | "auto" }
-  vpn: { gateway: string; mode: "auto" | "always" }
+  vpn: { gateway: string; mode: "auto" | "always"; protocol: "auto" | "ssl" | "ipsec"; psk: string }
   upstream: { baseUrl: string; requestTimeoutS: number }
   keys: string[]
   limits: {
@@ -29,7 +29,9 @@ export const DEFAULTS: Config = {
   // "auto": reach UFR directly when possible, otherwise through the built-in
   // Fortinet tunnel (needs a stored uni login; behaves like "direct" otherwise).
   transport: { type: "auto" },
-  vpn: { gateway: "https://fortivpn.uni-freiburg.de", mode: "auto" },
+  // protocol "auto": SSL-VPN, then IPsec (accounts without SSL-VPN). psk is the
+  // IPsec pre-shared key the RZ publishes in its wiki — not a secret.
+  vpn: { gateway: "https://fortivpn.uni-freiburg.de", mode: "auto", protocol: "auto", psk: "homeoffice" },
   upstream: { baseUrl: "https://openwebui.uni-freiburg.de/api", requestTimeoutS: 600 },
   keys: [],
   limits: {
@@ -69,13 +71,15 @@ function deleteKey(obj: Record<string, unknown>, path: string): void {
   if (isObj(o)) delete o[last]
 }
 
-type Rule = "int>=0" | "int>=1" | "num>=0" | "bool" | "str" | "port|null" | "aliases" | "int>=1[]" | "transport" | "vpnMode"
+type Rule = "int>=0" | "int>=1" | "num>=0" | "bool" | "str" | "port|null" | "aliases" | "int>=1[]" | "transport" | "vpnMode" | "vpnProtocol"
 
 const RULES: Record<string, Rule> = {
   port: "port|null",
   "transport.type": "transport",
   "vpn.gateway": "str",
   "vpn.mode": "vpnMode",
+  "vpn.protocol": "vpnProtocol",
+  "vpn.psk": "str",
   "upstream.baseUrl": "str",
   "upstream.requestTimeoutS": "int>=1",
   keys: "aliases",
@@ -146,6 +150,8 @@ function valid(v: unknown, rule: Rule): boolean {
       return v === "direct" || v === "auto"
     case "vpnMode":
       return v === "auto" || v === "always"
+    case "vpnProtocol":
+      return v === "auto" || v === "ssl" || v === "ipsec"
   }
 }
 

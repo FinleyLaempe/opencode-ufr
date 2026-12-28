@@ -1,19 +1,18 @@
 /**
  * The built-in VPN's lifecycle: decides whether UFR is reachable directly,
- * brings the Fortinet tunnel up when not, and exposes a Transport the daemon
- * routes its UFR calls through. Nothing here touches the system's routing —
- * the tunnel lives entirely inside this process (userspace TCP stack).
+ * brings a tunnel up when not (SSL-VPN or IPsec, both on the Fortinet gateway),
+ * and exposes a Transport the daemon routes its UFR calls through. Nothing here
+ * touches the system's routing — the tunnel lives entirely inside this process
+ * (userspace TCP stack).
  */
 
 import { type Ipv4, ipv4Parse } from "./ip"
 import { TcpStack } from "./stack"
 import { startProxy, type ProxyHandle } from "./proxy"
-import {
-  authenticate,
-  openTunnel,
-  VpnChallengeError,
-  type TunnelHandle,
-} from "./fortinet"
+import { authenticate, openTunnel } from "./fortinet"
+import { openIpsecTunnel } from "./ipsec"
+import type { PppSession } from "./ppp"
+import type { Tunnel, TunnelEvents, TunnelInfo } from "./tunnel"
 import type { Transport } from "../transport"
 
 export type VpnState = {
@@ -32,31 +31,43 @@ const RECONNECT_BASE_MS = 5_000
 const RECONNECT_MAX_MS = 10 * 60_000
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>
+type Credentials = { user: string; pass: string }
+type Protocol = "ssl" | "ipsec"
+const LABEL: Record<Protocol, string> = { ssl: "SSL-VPN", ipsec: "IPsec" }
 
 export class VpnManager {
   private state: VpnState
-  private tunnel: TunnelHandle | null = null
+  private tunnel: Tunnel | null = null
   private stack: TcpStack | null = null
   private proxy: ProxyHandle | null = null
-  private remoteIp: Ipv4 | null = null
   private connecting: Promise<"direct" | "vpn" | "failed"> | null = null
   private directCheckedAt = 0
   private directOk = false
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
   private stopped = false
+  /** "auto" tries the protocol that worked last first. */
+  private lastProtocol: Protocol | null = null
+  /** Fails the attempt that is waiting for its tunnel. */
+  private abortAttempt: ((e: Error) => void) | null = null
 
   constructor(
     private readonly o: {
       gateway: string // https://fortivpn.uni-freiburg.de
       upstreamHost: string // openwebui.uni-freiburg.de
       baseUrl: string // https://openwebui.uni-freiburg.de/api — for the direct check
-      credentials: { user: string; pass: string } | null
+      credentials: Credentials | null
+      /** Which tunnel to use; "auto" tries SSL-VPN, then IPsec. */
+      protocol: "auto" | Protocol
+      /** IPsec pre-shared key (the RZ publishes it; not a secret). */
+      psk: string
       /** "always" skips the direct check: every UFR call goes through the tunnel. */
       mode?: "auto" | "always"
       log: (msg: string) => void
       /** Outgoing direct-leg fetch (injectable for tests). */
       fetch?: FetchFn
+      /** The IPsec gateway's ports instead of 500/4500 (injectable for tests). */
+      ipsecPorts?: { ike: number; natt: number }
       /** Deadline for the gateway login (default 15 s). */
       loginTimeoutMs?: number
     },
@@ -166,7 +177,104 @@ export class VpnManager {
   }
 
   private async open(): Promise<void> {
+    const order: Protocol[] =
+      this.o.protocol !== "auto" ? [this.o.protocol] : this.lastProtocol === "ipsec" ? ["ipsec", "ssl"] : ["ssl", "ipsec"]
+    const errors: string[] = []
+    for (const protocol of order) {
+      try {
+        await this.openWith(protocol)
+        this.lastProtocol = protocol
+        return
+      } catch (e) {
+        if (this.stopped) throw e
+        const msg = (e as Error).message
+        errors.push(order.length > 1 ? `${LABEL[protocol]}: ${msg}` : msg)
+      }
+    }
+    throw new Error(errors.join("; "))
+  }
+
+  /** One attempt over one protocol: bring the tunnel up, then put the TCP stack and the proxy on it. */
+  private async openWith(protocol: Protocol): Promise<void> {
     const creds = this.o.credentials!
+    const established = Promise.withResolvers<void>()
+    // stop() or onDead can reject it while the backend is still connecting: not an unhandled rejection
+    established.promise.catch(() => {})
+    let link: { info: TunnelInfo; local: Ipv4 } | null = null
+    let stack: TcpStack | null = null // set once the attempt succeeded
+    let over: string | null = null // why the attempt failed or its tunnel died; later events are ignored
+
+    const up = () => {
+      const { innerIp } = link!.info
+      this.reconnectAttempt = 0
+      this.setState("up", `tunnel up over ${LABEL[protocol]} (inner ip ${innerIp})`, innerIp, this.proxy?.port)
+    }
+    const events: TunnelEvents = {
+      onEstablished: (info) => {
+        if (over !== null || this.stopped) return
+        // both backends validate innerIp; this is a non-throwing assertion so a
+        // malformed value can never surface as a "tunnel framing error"
+        let local: Ipv4
+        try {
+          local = ipv4Parse(info.innerIp)
+        } catch {
+          this.o.log(`tunnel established with an invalid inner ip ("${info.innerIp}") — ignored`)
+          return
+        }
+        link = { info, local }
+        if (!stack) return established.resolve()
+        stack.setLocal(local)
+        up()
+      },
+      onDead: (reason) => {
+        if (over !== null || this.stopped) return
+        over = reason
+        // before it is up only this attempt fails ("auto" goes on to the next protocol)
+        if (!stack) return established.reject(new Error(reason))
+        // IPsec can report death with its sockets still open (lifetime expiry); a dead SSL tunnel ignores this
+        void this.tunnel?.close()
+        this.teardown()
+        this.setState("failed", `tunnel died: ${reason}`)
+        this.scheduleReconnect(reason)
+      },
+      onIp: (datagram) => stack?.receive(datagram),
+    }
+
+    this.abortAttempt = established.reject
+    const tunnel = await (protocol === "ssl" ? this.openSsl(creds, events) : this.openIpsec(creds, events))
+    if (this.stopped) {
+      // stop() ran while the connect was in flight and never saw this tunnel
+      await tunnel.close()
+      throw new Error("stopped")
+    }
+    this.tunnel = tunnel
+    const deadline = setTimeout(() => established.reject(new Error("the tunnel did not come up within 30 s")), ESTABLISH_TIMEOUT_MS)
+    try {
+      await established.promise
+      // fresh per attempt: the DNS answer can change with the route
+      const remoteIp = await resolveIp(this.o.upstreamHost)
+      if (this.stopped) throw new Error("stopped")
+      if (over !== null) throw new Error(over)
+      const { info, local } = link!
+      stack = new TcpStack({ local, sink: (pkt) => tunnel.sendIp(pkt), opts: { mss: Math.min(info.mru - 40, 1360) } }, this.o.log)
+      this.stack = stack
+      this.proxy = startProxy({ stack, remoteIp, log: this.o.log })
+      this.o.log(`proxy listening on 127.0.0.1:${this.proxy.port}`)
+      up()
+    } catch (e) {
+      over = (e as Error).message
+      // stop() takes this.tunnel and closes it itself
+      if (this.tunnel === tunnel) {
+        this.tunnel = null
+        await tunnel.close()
+      }
+      throw e
+    } finally {
+      clearTimeout(deadline)
+    }
+  }
+
+  private async openSsl(creds: Credentials, events: TunnelEvents): Promise<Tunnel> {
     this.setState("connecting", "logging in to the uni VPN")
     const loginMs = this.o.loginTimeoutMs ?? LOGIN_TIMEOUT_MS
     const signal = AbortSignal.timeout(loginMs)
@@ -179,71 +287,32 @@ export class VpnManager {
     }).catch((e) => {
       throw signal.aborted ? new Error(`the uni VPN gateway did not answer within ${Math.ceil(loginMs / 1000)} s`) : e
     })
-    // fresh per attempt: the DNS answer can change with the route
-    this.remoteIp = await resolveIp(this.o.upstreamHost)
 
     this.setState("connecting", "negotiating PPP")
-    let sendIp: (datagram: Uint8Array) => void = () => {}
-    let stackRef: TcpStack | null = null
-    const tunnel = await openTunnel({
+    let session: PppSession | null = null
+    const handle = await openTunnel({
       gateway: this.o.gateway,
       cookie,
       log: this.o.log,
       onPpp: (ppp) => {
-        sendIp = (datagram) => ppp.sendIp(datagram)
+        session = ppp
       },
-      onEstablished: (cfg) => {
-        if (this.stopped) return // stop() mid-connect: the tunnel is closed below; don't start the proxy
-        // parseTunnelConfig validates innerIp; this is a non-throwing assertion so a
-        // malformed value can never surface as a "tunnel framing error"
-        let local: Ipv4
-        try {
-          local = ipv4Parse(cfg.innerIp)
-        } catch {
-          this.o.log(`tunnel established with an invalid inner ip ("${cfg.innerIp}") — ignored`)
-          return
-        }
-        if (!stackRef) {
-          stackRef = new TcpStack({ local, sink: (pkt) => sendIp(pkt), opts: { mss: Math.min(cfg.mru - 40, 1360) } }, this.o.log)
-          this.stack = stackRef
-          this.proxy = startProxy({ stack: stackRef, remoteIp: this.remoteIp!, log: this.o.log })
-          this.o.log(`proxy listening on 127.0.0.1:${this.proxy.port}`)
-        } else {
-          stackRef.setLocal(local)
-        }
-        this.reconnectAttempt = 0
-        this.setState("up", `tunnel up (inner ip ${cfg.innerIp})`, cfg.innerIp, this.proxy?.port)
-      },
-      onDead: (reason) => {
-        this.teardown()
-        if (this.stopped) return
-        this.setState("failed", `tunnel died: ${reason}`)
-        this.scheduleReconnect(reason)
-      },
-      onIp: (datagram) => stackRef?.receive(datagram),
+      ...events,
     })
-    if (this.stopped) {
-      // stop() ran while the connect was in flight: the tunnel came up after the
-      // teardown — close it instead of leaking a live session
-      await tunnel.close()
-      throw new Error("stopped")
-    }
-    this.tunnel = tunnel
+    return { sendIp: (datagram) => session?.sendIp(datagram), close: () => handle.close() }
+  }
 
-    // wait for the XML phase + PPP/ICCP negotiation to finish
-    const deadline = Date.now() + ESTABLISH_TIMEOUT_MS
-    while (this.state.mode !== "up") {
-      if (this.stopped) {
-        await tunnel.close()
-        throw new Error("stopped")
-      }
-      if (Date.now() > deadline) {
-        await tunnel.close()
-        throw new Error("the tunnel did not come up within 30 s")
-      }
-      if (this.state.mode === "failed") throw new Error(this.state.detail)
-      await Bun.sleep(100)
-    }
+  private openIpsec(creds: Credentials, events: TunnelEvents): Promise<Tunnel> {
+    this.setState("connecting", "negotiating IPsec")
+    return openIpsecTunnel({
+      ...events,
+      host: new URL(this.o.gateway).hostname,
+      psk: this.o.psk,
+      user: creds.user,
+      pass: creds.pass,
+      log: this.o.log,
+      ports: this.o.ipsecPorts,
+    })
   }
 
   private teardown(): void {
@@ -267,6 +336,8 @@ export class VpnManager {
   }
 
   private setState(mode: VpnState["mode"], detail: string, innerIp?: string, proxyPort?: number): void {
+    // an attempt still running after stop() must not overwrite "stopped"
+    if (this.stopped && mode !== "off") return
     this.state = {
       mode,
       detail,
@@ -281,6 +352,7 @@ export class VpnManager {
   async stop(): Promise<void> {
     this.stopped = true
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null }
+    this.abortAttempt?.(new Error("stopped"))
     const t = this.tunnel
     this.teardown()
     if (t) await t.close()

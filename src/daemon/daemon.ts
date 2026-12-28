@@ -232,6 +232,8 @@ export async function startDaemon(o: DaemonOptions): Promise<RunningDaemon> {
         baseUrl: config.upstream.baseUrl,
         credentials: user && pass ? { user, pass } : null,
         mode: config.vpn.mode,
+        protocol: config.vpn.protocol,
+        psk: config.vpn.psk,
         log,
         fetch: f,
       })

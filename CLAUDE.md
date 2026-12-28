@@ -64,6 +64,7 @@ use it for every manual experiment so a real install is never touched.
 | portal shows spend only as % of the daily budget per key, two decimals — **$5/day since 2026-12-02**, $20/day before | 2026-12-02 |
 | UFR's server clock runs ~70 s fast | 2026-09-28 |
 | context probe: one oversized request is refused **before pricing** (740 ms, x-process-time 0) and names the exact limit — rejected probes are free and don't consume the key bucket | 2026-10-05 |
+| IPsec on `fortivpn.uni-freiburg.de` (same host as SSL-VPN): IKEv1 aggressive mode, pre-shared key `homeoffice` (published by the RZ, not a secret), then XAuth. One login-free opening per DH group, IPv4, unprivileged source port to UDP 500: groups 20, 14 and 5 are answered; it picks AES-CBC-128, SHA2-256, auth method 65001 (XAUTHInitPreShared), life 86400; HASH_R verifies with `homeoffice`; the reply carries NAT-D and the NAT-T (RFC 3947), DPD, XAUTH, Unity and FortiGate vendor ids. One full login with a regular uni account: XAuth asks for user + password only, inner address from 10.23.0.0/16, phase 2 with PFS group 20 accepted, tunnel up in 251 ms, Open WebUI answers through it. Not measured: rekeying on the real gateway, administration accounts | 2026-12-28 |
 
 ## Rules
 
@@ -84,8 +85,9 @@ use it for every manual experiment so a real install is never touched.
 - **models.json ships with the package — installs never pull it remotely.** Every change must
   pass `bun test test/unit/models-file.test.ts test/unit/models-json.test.ts`;
   bump `updated`; put the measurement source in the entry's `note`.
-- **The built-in VPN lives in `src/daemon/vpn/`;** all upstream traffic flows
-  through `src/daemon/transport.ts` — keep it that way.
+- **The built-in VPN lives in `src/daemon/vpn/`** (SSL-VPN and IPsec behind the
+  one `Tunnel` type of `tunnel.ts`; `manager.ts` picks by `vpn.protocol`); all
+  upstream traffic flows through `src/daemon/transport.ts` — keep it that way.
 - **CI runs on GitHub-hosted runners only.** Never self-hosted (fork PRs would run code on the runner's host).
 - When a UFR fact is re-measured: update the table above, the spec's "Verified facts"
   (local spec, gitignored — skip if absent), and the fake UFR, in the same commit.

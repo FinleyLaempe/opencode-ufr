@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { PROTO_ISAKMP } from "../../src/daemon/vpn/ike"
 import { VpnManager } from "../../src/daemon/vpn/manager"
+import { EventLog, VirtualIpsecGateway } from "../support/virtual-ipsec"
 
 let servers: Bun.Server<never>[] = []
 afterEach(() => {
@@ -52,14 +54,27 @@ afterEach(() => {
   listeners = []
 })
 
+/** Stopped after the test: a failed manager keeps reconnecting, into whatever test file runs next. */
+function manager(o: ConstructorParameters<typeof VpnManager>[0]) {
+  const m = new VpnManager(o)
+  managers.push(m)
+  return m
+}
+let managers: VpnManager[] = []
+afterEach(async () => {
+  await Promise.all(managers.map((m) => m.stop()))
+  managers = []
+})
+
 const NO_CREDENTIALS = null
 const CREDS = { user: "xx0000@uni-freiburg.de", pass: "pw" }
 const LOG = () => {}
+const SSL = { protocol: "ssl", psk: "homeoffice" } as const
 
 describe("VpnManager", () => {
   test("direct JSON answer → no tunnel, no credentials needed", async () => {
     const ufr = fakeUfr({ type: "json" })
-    const m = new VpnManager({ gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
+    const m = manager({ ...SSL, gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
     expect(await m.ensurePath()).toBe("direct")
     expect(m.status.mode).toBe("off")
     expect(m.status.detail).toContain("directly")
@@ -67,7 +82,7 @@ describe("VpnManager", () => {
 
   test("VPN page + no login → failed with a clear message", async () => {
     const ufr = fakeUfr({ type: "html" })
-    const m = new VpnManager({ gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
+    const m = manager({ ...SSL, gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
     expect(await m.ensurePath()).toBe("failed")
     expect(m.status.mode).toBe("failed")
     expect(m.status.detail).toContain("uni login")
@@ -76,7 +91,7 @@ describe("VpnManager", () => {
   test("VPN page + login + gateway rejects the password → failed, credentials error", async () => {
     const ufr = fakeUfr({ type: "html" })
     const gw = fakeGateway({ status: 405, body: "ret=0" })
-    const m = new VpnManager({ gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG })
+    const m = manager({ ...SSL, gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG })
     expect(await m.ensurePath()).toBe("failed")
     expect(m.status.mode).toBe("failed")
     expect(m.status.detail).toContain("rejected the login")
@@ -86,7 +101,7 @@ describe("VpnManager", () => {
   test("a gateway that stops answering fails the attempt instead of wedging every later call (regression: own VPN toggled)", async () => {
     const ufr = fakeUfr({ type: "html" })
     const gw = silentGateway()
-    const m = new VpnManager({ gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG, loginTimeoutMs: 200 })
+    const m = manager({ ...SSL, gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG, loginTimeoutMs: 200 })
     try {
       expect(await m.ensurePath()).toBe("failed")
       expect(m.status.detail).toContain("did not answer")
@@ -98,7 +113,7 @@ describe("VpnManager", () => {
   test("a caller's abort ends its wait for the tunnel", async () => {
     const ufr = fakeUfr({ type: "html" })
     const gw = silentGateway()
-    const m = new VpnManager({ gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG, loginTimeoutMs: 60_000 })
+    const m = manager({ ...SSL, gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG, loginTimeoutMs: 60_000 })
     try {
       const t0 = performance.now()
       await expect(m.transport().fetch(`${ufr.url}/models`, { signal: AbortSignal.timeout(100) })).rejects.toThrow()
@@ -108,10 +123,66 @@ describe("VpnManager", () => {
     }
   })
 
+  test('protocol "ssl" never tries IPsec: the failure is the SSL-VPN one alone', async () => {
+    const ufr = fakeUfr({ type: "html" })
+    const gw = fakeGateway({ status: 405, body: "ret=0" })
+    const logs: string[] = []
+    const m = manager({ ...SSL, gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: (msg) => logs.push(msg) })
+    try {
+      expect(await m.ensurePath()).toBe("failed")
+      expect(m.status.detail).toStartWith("the uni VPN rejected the login")
+      expect(`${m.status.detail}\n${logs.join("\n")}`).not.toContain("IPsec")
+    } finally {
+      await m.stop()
+    }
+  })
+
+  test('protocol "auto": when SSL-VPN and IPsec both fail, the detail names both reasons', async () => {
+    const ufr = fakeUfr({ type: "html" })
+    const gw = fakeGateway({ status: 405, body: "ret=0" })
+    const ipsec = await VirtualIpsecGateway.start({ user: CREDS.user, pass: "another password" })
+    const m = manager({ gateway: gw.url, protocol: "auto", psk: "homeoffice", ipsecPorts: ipsec.ports, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG })
+    try {
+      expect(await m.ensurePath()).toBe("failed")
+      expect(m.status.detail).toMatch(/^SSL-VPN: the uni VPN rejected the login.*; IPsec: the uni VPN rejected the login/)
+    } finally {
+      await m.stop()
+      await ipsec.close()
+    }
+  })
+
+  test('protocol "auto": SSL-VPN rejected → up over IPsec, which goes first on the next attempt', async () => {
+    const ufr = fakeUfr({ type: "html" })
+    const ssl = fakeGateway({ status: 405, body: "ret=0" })
+    const ipsec = await VirtualIpsecGateway.start({ user: CREDS.user, pass: CREDS.pass, innerIp: "10.212.134.7" })
+    const logins = () => ssl.calls.filter((c) => c.path === "/remote/logincheck").length
+    const reconnects = new EventLog<{ type: "scheduled" }>()
+    const m = manager({
+      gateway: ssl.url, protocol: "auto", psk: "homeoffice", ipsecPorts: ipsec.ports, upstreamHost: "127.0.0.1", baseUrl: ufr.url, credentials: CREDS,
+      log: (msg) => { if (msg.startsWith("vpn reconnect")) reconnects.push({ type: "scheduled" }) },
+    })
+    try {
+      expect(await m.ensurePath()).toBe("vpn")
+      expect(m.status.detail).toBe("tunnel up over IPsec (inner ip 10.212.134.7)")
+      expect(logins()).toBe(1)
+
+      ipsec.sendDelete(PROTO_ISAKMP)
+      await reconnects.wait("scheduled")
+      expect(m.status.mode).toBe("failed")
+
+      expect(await m.ensurePath()).toBe("vpn")
+      expect(m.status.detail).toContain("over IPsec")
+      expect(logins()).toBe(1)
+    } finally {
+      await m.stop()
+      await ipsec.close()
+    }
+  })
+
   test("mode always skips the direct check entirely", async () => {
     const ufr = fakeUfr({ type: "json" })
     const gw = fakeGateway({ status: 405, body: "ret=0" })
-    const m = new VpnManager({ gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, mode: "always", log: LOG })
+    const m = manager({ ...SSL, gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, mode: "always", log: LOG })
     expect(await m.ensurePath()).toBe("failed") // tunnel attempted, login rejected by the fake gw
     expect(ufr.calls).toEqual([]) // UFR was never probed directly
   })
@@ -119,7 +190,7 @@ describe("VpnManager", () => {
   test("UFR's HTML on the direct path drops the cached verdict, so the next call re-checks the route", async () => {
     const o = { type: "json" }
     const ufr = fakeUfr(o)
-    const m = new VpnManager({ gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
+    const m = manager({ ...SSL, gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
     expect(await m.ensurePath()).toBe("direct")
     const probes = () => ufr.calls.filter((p) => p.endsWith("/models")).length
     expect(probes()).toBe(1)
@@ -132,7 +203,7 @@ describe("VpnManager", () => {
 
   test("a fresh direct check is cached: repeated calls do not re-probe UFR", async () => {
     const ufr = fakeUfr({ type: "json" })
-    const m = new VpnManager({ gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
+    const m = manager({ ...SSL, gateway: "https://fortivpn.example", upstreamHost: "x", baseUrl: ufr.url, credentials: NO_CREDENTIALS, log: LOG })
     await m.ensurePath()
     const after = ufr.calls.length
     expect(after).toBeGreaterThan(0)
@@ -144,7 +215,7 @@ describe("VpnManager", () => {
   test("stop() during an in-flight connect shuts down cleanly instead of leaking the attempt", async () => {
     const ufr = fakeUfr({ type: "html" })
     const gw = silentGateway()
-    const m = new VpnManager({ gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG, loginTimeoutMs: 60_000 })
+    const m = manager({ ...SSL, gateway: gw.url, upstreamHost: "x", baseUrl: ufr.url, credentials: CREDS, log: LOG, loginTimeoutMs: 60_000 })
     const inFlight = m.ensurePath() // connect starts, the silent gateway stalls it
     await Bun.sleep(50)
     await m.stop()

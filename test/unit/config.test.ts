@@ -24,6 +24,11 @@ describe("config", () => {
     expect(DEFAULTS.idleShutdownMin).toBe(5)
     expect(DEFAULTS.upstream).toEqual({ baseUrl: "https://openwebui.uni-freiburg.de/api", requestTimeoutS: 600 })
     expect(DEFAULTS.transport).toEqual({ type: "auto" })
+    expect(DEFAULTS.vpn).toEqual({ gateway: "https://fortivpn.uni-freiburg.de", mode: "auto", protocol: "auto", psk: "homeoffice" })
+  })
+
+  test("a vpn section without protocol and psk gets the defaults", () => {
+    expect(mergeConfig({ vpn: { mode: "always" } }).vpn).toEqual({ ...DEFAULTS.vpn, mode: "always" })
   })
 
   test("a missing file yields the defaults", async () => {
@@ -52,6 +57,8 @@ describe("config", () => {
     expect(() => mergeConfig({ port: 70000 })).toThrow(/port/)
     expect(() => mergeConfig({ keys: ["bad alias!"] })).toThrow(/keys/)
     expect(() => mergeConfig({ transport: { type: "socks5" } })).toThrow(/transport\.type/)
+    expect(() => mergeConfig({ vpn: { protocol: "wireguard" } })).toThrow(/vpn\.protocol/)
+    expect(() => mergeConfig({ vpn: { psk: "" } })).toThrow(/vpn\.psk/)
     expect(() => mergeConfig({ breaker: { ladderS: [] } })).toThrow(/breaker\.ladderS/)
     expect(() => mergeConfig({ schema: 2 })).toThrow(ConfigError)
     expect(() => mergeConfig(["not", "an", "object"])).toThrow(ConfigError)

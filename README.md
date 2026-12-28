@@ -138,12 +138,22 @@ hold off UFR until the 02:00 reset.
 On the campus network (or the VPN you already run) UFR is reached directly and
 no tunnel opens. Off campus, the gateway:
 
-1. logs in to `fortivpn.uni-freiburg.de` with your stored uni login (TLS),
-2. negotiates PPP/IPCP over the Fortinet SSL-VPN channel (this is the same
-   protocol `openconnect --protocol=fortinet` speaks, implemented in pure
-   TypeScript — see `docs/fortinet-protocol.md`),
-3. runs a **userspace TCP/IP stack inside the gateway process** and routes its
+1. logs in to `fortivpn.uni-freiburg.de` with your stored uni login and opens
+   a tunnel, implemented in pure TypeScript, over one of two protocols:
+   - **SSL-VPN**: TLS login, then PPP/IPCP over the Fortinet SSL-VPN channel
+     (what `openconnect --protocol=fortinet` speaks — see
+     `docs/fortinet-protocol.md`),
+   - **IPsec**: IKEv1 with XAuth and ESP over UDP ports 500 and 4500, as
+     FortiClient does it (see `docs/ipsec-protocol.md`),
+2. runs a **userspace TCP/IP stack inside the gateway process** and routes its
    UFR calls through it via a localhost CONNECT proxy.
+
+Some accounts have no SSL-VPN, for example in the central administration. They
+get IPsec automatically: the gateway tries SSL-VPN first, then IPsec, and while
+it keeps running it starts with whichever worked last. To force one, set
+`vpn.protocol` to `"ssl"` or `"ipsec"`. IPsec also needs a pre-shared key; the
+default `vpn.psk` is the one the RZ publishes for everyone, so there is nothing
+to set up. One-time codes are not supported over IPsec.
 
 What that means in practice:
 
@@ -152,8 +162,9 @@ What that means in practice:
 - **Your own VPNs keep working untouched in parallel** — the plugin's tunnel
   exists only inside its own process and rides on whatever network the OS
   provides.
-- **Everything is encrypted twice**: the tunnel itself is TLS 1.3, and your
-  API calls are HTTPS end-to-end to `openwebui.uni-freiburg.de` inside it.
+- **Everything is encrypted twice**: the tunnel itself is TLS 1.3 (SSL-VPN)
+  or AES-encrypted ESP (IPsec), and your API calls are HTTPS end-to-end to
+  `openwebui.uni-freiburg.de` inside it.
 - `vpn.mode: "auto"` (default) only tunnels when UFR is unreachable directly;
   `"always"` forces the tunnel (useful behind firewalls that block the campus
   route).
@@ -255,7 +266,12 @@ except `port`, which is written on first start):
   "schema": 1,
   "port": 47300,
   "transport": { "type": "auto" },
-  "vpn": { "gateway": "https://fortivpn.uni-freiburg.de", "mode": "auto" },
+  "vpn": {
+    "gateway": "https://fortivpn.uni-freiburg.de",
+    "mode": "auto",
+    "protocol": "auto",
+    "psk": "homeoffice"
+  },
   "upstream": { "baseUrl": "https://openwebui.uni-freiburg.de/api", "requestTimeoutS": 600 },
   "keys": [],
   "limits": {

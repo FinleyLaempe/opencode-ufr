@@ -24,6 +24,7 @@ import { BUNDLED_MODELS, loadBundledModels } from "../src/daemon/catalog-source"
 import { parseUfrModels, type UfrModel } from "../src/daemon/catalog"
 import { applyProbeResults, formatProbeReport, probeAllContexts } from "../src/daemon/probe-all"
 import { VpnManager } from "../src/daemon/vpn/manager"
+import { DEFAULTS } from "../src/shared/config"
 import { catalogData, connectGateway, relay } from "../src/client/gateway"
 import { KeyringStore } from "../src/shared/secrets"
 
@@ -95,6 +96,8 @@ if (!direct) {
       baseUrl,
       credentials: { user, pass },
       mode: "always",
+      protocol: "ssl",
+      psk: DEFAULTS.vpn.psk,
       log,
     })
     fetchImpl = vpn.transport().fetch
