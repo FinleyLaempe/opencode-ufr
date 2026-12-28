@@ -106,12 +106,12 @@
       }
     },
     "qwen3.5-9b-llmlb": {
-      "context": 128000,
+      "context": 131072,
       "price": {
         "input": 0,
         "output": 0
       },
-      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models"
+      "note": "free: the UFR portal price table 2026-12-19 prices only GLM 5.3 Flash and DeepSeek V4.1 Flash among the local models | context 131072 probed live 2026-12-28 (probe-all-contexts)"
     },
     "nuextract3-llmlb": {
       "context": 131072,
@@ -503,6 +503,10 @@
         "input": 0,
         "output": 0
       }
+    },
+    "fll-ai-assistent": {
+      "context": 256000,
+      "note": "context 256000 probed live 2026-12-28 (probe-all-contexts)"
     }
   }
 }
