@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-19",
+  "updated": "2026-12-28",
   "defaults": {
     "context": 131072,
     "max_output": 16384
@@ -503,18 +503,6 @@
         "input": 0,
         "output": 0
       }
-    },
-    "standard-reasoning-ufr": {
-      "context": 1048576,
-      "note": "context 1048576 probed live 2026-12-19 (probe-all-contexts)"
-    },
-    "standard-coding-ufr": {
-      "context": 1048576,
-      "note": "context 1048576 probed live 2026-12-19 (probe-all-contexts)"
-    },
-    "standard-chat-neu": {
-      "context": 262144,
-      "note": "context 262144 probed live 2026-12-19 (probe-all-contexts)"
     }
   }
 }

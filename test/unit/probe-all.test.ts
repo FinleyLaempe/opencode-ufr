@@ -9,7 +9,7 @@ const FILE: ModelsFile = {
   defaults: { context: 131_072, max_output: 16_384 },
   fallbacks: { free_escape_order: [], max_targets: 4, context_hub: null },
   exclude: ["standard-chat-ufr"],
-  aliases: {},
+  aliases: { "alias-of-small": "small-llmlb" },
   models: {
     "small-llmlb": { context: 131_072 },
     "grown-llmlb": { context: 131_072 },
@@ -24,6 +24,7 @@ const UFR_LIST: UfrModel[] = [
   { id: "unknown-llmlb", name: "Unknown", tier: "free", vision: false },
   { id: "external-llmlb", name: "External", tier: "paid", vision: false },
   { id: "standard-chat-ufr", name: "Standard", tier: "free", vision: false },
+  { id: "alias-of-small", name: "Alias", tier: "free", vision: false },
 ]
 
 const LIMIT_NAMED = (n: number) =>
@@ -89,6 +90,7 @@ describe("probeAllContexts", () => {
     const rows = await probeAllContexts(deps(call))
     expect(rows.find((r) => r.id === "external-llmlb")!.how).toBe("skipped-paid")
     expect(rows.find((r) => r.id === "standard-chat-ufr")!.how).toBe("skipped-hidden")
+    expect(rows.find((r) => r.id === "alias-of-small")!.how).toBe("skipped-alias") // UFR lists it, models.json maps it
 
     const paid = await probeAllContexts(deps(call, { includePaid: true }))
     expect(paid.find((r) => r.id === "external-llmlb")!.how).toBe("error-named")

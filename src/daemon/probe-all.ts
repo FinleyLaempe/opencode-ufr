@@ -36,6 +36,7 @@ export type ProbeHow =
   | "http-error" // something other than 400/413/429 — not a context answer
   | "skipped-paid" // external model, probing costs money
   | "skipped-hidden" // on models.json's exclude list (not user-facing)
+  | "skipped-alias" // an alias in models.json — its target is probed under its own id
 
 export type ProbeRow = {
   id: string
@@ -145,6 +146,10 @@ export async function probeAllContexts(o: ProbeAllDeps): Promise<ProbeRow[]> {
   for (const m of o.ufr) {
     if (excluded.has(m.id)) {
       rows.push({ id: m.id, tier: m.tier, known: o.file.models[m.id]?.context ?? null, probed: null, how: "skipped-hidden" })
+      continue
+    }
+    if (m.id in o.file.aliases) {
+      rows.push({ id: m.id, tier: m.tier, known: null, probed: null, how: "skipped-alias" })
       continue
     }
     if (m.tier === "paid" && !o.includePaid) {
